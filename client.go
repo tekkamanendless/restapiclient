@@ -74,6 +74,23 @@ func defaultErrorFunction(response *http.Response) error {
 	return err
 }
 
+// isNil returns true if the value is truly nil.
+//
+// This includes an untyped nil as well as a nil value of a nil-able type.
+func isNil(v any) bool {
+	if v == nil {
+		return true
+	}
+
+	val := reflect.ValueOf(v)
+	switch val.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+		return val.IsNil()
+	}
+
+	return false
+}
+
 // Do a request.
 //
 // The Client Options will be applied first, and then any Options given here will be applied.
@@ -105,7 +122,7 @@ func (c *clientStruct) Do(ctx context.Context, method string, path string, input
 	}
 
 	var reader io.Reader
-	if input != nil {
+	if !isNil(input) {
 		contentType := requestConfig.Header.Get("Content-Type")
 
 		if rawBytes, ok := input.(RawBytes); ok {
@@ -137,12 +154,12 @@ func (c *clientStruct) Do(ctx context.Context, method string, path string, input
 
 			reader = bytes.NewReader([]byte(urlValues.Encode()))
 		} else {
-			inputValue := reflect.ValueOf(input)
-
 			if contentType == "" {
 				contentType = "application/json"
 				requestConfig.Header.Set("Content-Type", contentType)
 			}
+
+			inputValue := reflect.ValueOf(input)
 
 			switch true {
 			case strings.HasPrefix(contentType, "application/json"):
