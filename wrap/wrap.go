@@ -1,0 +1,394 @@
+package wrap
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// RequestInput is the full input for a request, parsed from an input struct using
+// various "api" tagged fields.
+type RequestInput struct {
+	Method      string      // The HTTP method to use for the request.
+	Path        string      // The path to use for the request.
+	QueryParams url.Values  // The query parameters to use for the request.
+	Headers     http.Header // The headers to use for the request.
+	Body        []byte      // The body to use for the request.
+}
+
+// ParseRequestInput parses the input struct into a RequestInput struct.
+//
+// The following tags are supported:
+//
+//   - `api:"httpmethod[:<method>]"` The HTTP method to use for the request.
+//   - `api:"httppath[:<path>]"` The path to use for the request.
+//   - `api:"header:<name>[,<extra>]"` The header to use for the request.  Use "omitempty" to omit the header if the field is empty.
+//   - `api:"path:<name>"` The path parameter to use for the request.  Path parameters may be used in the path using `{name}`.
+//   - `api:"query:<name>[,<extra>]"` The query parameter to use for the request.  Use "omitempty" to omit the query parameter if the field is empty.  Use "comma" to join the values with a comma.
+//   - `api:"body"` The body to use for the request.  This will be encoded according to the content type of the request.
+//
+// If the input struct has any "form" or "json" tagged fields, then those fields will be
+// used to build the body of the request using the appropriate content type.
+func ParseRequestInput(input any) (RequestInput, error) {
+	requestInput := RequestInput{
+		Method:      "",
+		Path:        "",
+		QueryParams: url.Values{},
+		Headers:     http.Header{},
+		Body:        nil,
+	}
+	supportedTags := []string{"form", "json"}
+
+	inputValue := reflect.ValueOf(input)
+	for inputValue.Kind() == reflect.Ptr {
+		inputValue = inputValue.Elem()
+	}
+	if inputValue.Kind() != reflect.Struct {
+		return requestInput, fmt.Errorf("input must be a struct")
+	}
+
+	tagFieldsMap := map[string][]reflect.StructField{}
+	var bodyInterface any
+
+	pathParamsMap := map[string]string{}
+
+	// First pass: parse all the "api" tagged fields.
+	relevantStructFields := reflectListAllBlankStructFields(inputValue)
+	relevantStructFields = append(relevantStructFields, reflect.VisibleFields(inputValue.Type())...)
+	for _, structField := range relevantStructFields {
+		fieldValue := inputValue.FieldByName(structField.Name)
+
+		for _, tagName := range supportedTags {
+			if _, ok := structField.Tag.Lookup(tagName); ok {
+				tagFieldsMap[tagName] = append(tagFieldsMap[tagName], structField)
+			}
+		}
+
+		apiTag := structField.Tag.Get("api")
+		if apiTag == "" {
+			continue
+		}
+
+		apiTagParts := strings.SplitN(apiTag, ":", 2)
+
+		apiTagName := strings.TrimSpace(apiTagParts[0])
+		var apiTagValue string
+		if len(apiTagParts) > 1 {
+			apiTagValue = strings.TrimSpace(apiTagParts[1])
+		}
+
+		switch apiTagName {
+		case "httpmethod":
+			if apiTagValue != "" {
+				requestInput.Method = strings.ToUpper(apiTagValue)
+			} else {
+				stringValue, err := reflectValueToString(fieldValue)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+				}
+				requestInput.Method = strings.ToUpper(stringValue)
+			}
+		case "httppath":
+			if apiTagValue != "" {
+				requestInput.Path = apiTagValue
+			} else {
+				stringValue, err := reflectValueToString(fieldValue)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+				}
+				requestInput.Path = stringValue
+			}
+		case "path":
+			pathParameterParts := strings.SplitN(apiTagValue, ",", 2)
+			pathParameterName := strings.TrimSpace(pathParameterParts[0])
+			var pathParameterExtraString string
+			if len(pathParameterParts) > 1 {
+				pathParameterExtraString = strings.TrimSpace(pathParameterParts[1])
+			}
+			if len(pathParameterExtraString) > 0 {
+				return requestInput, fmt.Errorf("unsupported path parameter extra: %s", pathParameterExtraString)
+			}
+
+			stringValue, err := reflectValueToString(fieldValue)
+			if err != nil {
+				return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+			}
+			pathParamsMap[pathParameterName] = stringValue
+		case "query":
+			queryParameterParts := strings.SplitN(apiTagValue, ",", 2)
+			queryParameterName := strings.TrimSpace(queryParameterParts[0])
+			var queryParameterExtraString string
+			if len(queryParameterParts) > 1 {
+				queryParameterExtraString = strings.TrimSpace(queryParameterParts[1])
+			}
+			var queryParameterExtraMap map[string]bool
+			if len(queryParameterExtraString) > 0 {
+				var err error
+				queryParameterExtraMap, err = parseTagExtras(queryParameterExtraString)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to parse query parameter extra: %w", err)
+				}
+			}
+
+			isCommaSeparated := false
+			isOmitEmpty := false
+			for queryParameterExtra := range queryParameterExtraMap {
+				switch queryParameterExtra {
+				case "comma":
+					isCommaSeparated = true
+				case "omitempty":
+					isOmitEmpty = true
+				default:
+					return requestInput, fmt.Errorf("unsupported query parameter extra: %s", queryParameterExtra)
+				}
+			}
+
+			if fieldValue.Kind() == reflect.Slice {
+				if isCommaSeparated {
+					var individualValues []string
+					for i := 0; i < fieldValue.Len(); i++ {
+						stringValue, err := reflectValueToString(fieldValue.Index(i))
+						if err != nil {
+							return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+						}
+						individualValues = append(individualValues, stringValue)
+					}
+					if len(individualValues) > 0 || !isOmitEmpty {
+						requestInput.QueryParams.Add(queryParameterName, strings.Join(individualValues, ","))
+					}
+				} else {
+					for i := 0; i < fieldValue.Len(); i++ {
+						stringValue, err := reflectValueToString(fieldValue.Index(i))
+						if err != nil {
+							return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+						}
+						requestInput.QueryParams.Add(queryParameterName, stringValue)
+					}
+				}
+			} else {
+				if fieldValue.IsZero() && isOmitEmpty {
+					// We have been asked to omit empty values.
+				} else {
+					stringValue, err := reflectValueToString(fieldValue)
+					if err != nil {
+						return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+					}
+					requestInput.QueryParams.Add(queryParameterName, stringValue)
+				}
+			}
+		case "header":
+			headerParts := strings.SplitN(apiTagValue, ",", 2)
+			headerName := strings.TrimSpace(headerParts[0])
+			var headerValue string
+			if strings.Contains(headerName, ":") {
+				headerNameParts := strings.SplitN(headerName, ":", 2)
+				headerName = strings.TrimSpace(headerNameParts[0])
+				headerValue = strings.TrimSpace(headerNameParts[1])
+			}
+
+			var headerExtraString string
+			if len(headerParts) > 1 {
+				headerExtraString = strings.TrimSpace(headerParts[1])
+			}
+			if len(headerExtraString) > 0 {
+				return requestInput, fmt.Errorf("unsupported header extra: %s", headerExtraString)
+			}
+
+			if headerValue != "" {
+				if !slices.Contains(requestInput.Headers.Values(headerName), headerValue) {
+					requestInput.Headers.Add(headerName, headerValue)
+				}
+			} else {
+				stringValue, err := reflectValueToString(fieldValue)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+				}
+				if !slices.Contains(requestInput.Headers.Values(headerName), stringValue) {
+					requestInput.Headers.Add(headerName, stringValue)
+				}
+			}
+		case "body":
+			bodyInterface = fieldValue.Interface()
+		}
+	}
+
+	// Second pass: apply any logic.
+	if len(tagFieldsMap["form"]) > 0 {
+		if requestInput.Method == "" {
+			requestInput.Method = http.MethodPost
+		}
+		if requestInput.Headers.Get("Content-Type") == "" {
+			requestInput.Headers.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+
+		form := url.Values{}
+		for _, structField := range tagFieldsMap["form"] {
+			fieldValue := inputValue.FieldByName(structField.Name)
+
+			tag := structField.Tag.Get("form")
+			tagParts := strings.SplitN(tag, ",", 2)
+
+			tagName := strings.TrimSpace(tagParts[0])
+			tagExtraMap := map[string]bool{}
+			if len(tagParts) > 1 {
+				var err error
+				tagExtraMap, err = parseTagExtras(tagParts[1])
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to parse tag extras: %w", err)
+				}
+			}
+
+			if tagName == "-" {
+				continue
+			}
+
+			skipField := false
+			for tagExtra := range tagExtraMap {
+				switch tagExtra {
+				case "omitempty":
+					if fieldValue.IsZero() {
+						skipField = true
+					}
+				default:
+					return requestInput, fmt.Errorf("unsupported form tag extra: %s", tagExtra)
+				}
+			}
+			if skipField {
+				continue
+			}
+
+			stringValue, err := reflectValueToString(fieldValue)
+			if err != nil {
+				return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+			}
+			form.Set(tagName, stringValue)
+		}
+		requestInput.Body = []byte(form.Encode())
+	} else if len(tagFieldsMap["json"]) > 0 {
+		if requestInput.Method == "" {
+			requestInput.Method = http.MethodPost
+		}
+		if requestInput.Headers.Get("Content-Type") == "" {
+			requestInput.Headers.Set("Content-Type", "application/json")
+		}
+
+		// Build a struct with the fields from the "json" tagged fields.
+		bodyStructType := reflect.StructOf(tagFieldsMap["json"])
+		bodyStructValue := reflect.New(bodyStructType).Elem()
+		for _, structField := range tagFieldsMap["json"] {
+			bodyStructValue.FieldByName(structField.Name).Set(inputValue.FieldByName(structField.Name))
+		}
+		jsonBody, err := json.Marshal(bodyStructValue.Interface())
+		if err != nil {
+			return requestInput, fmt.Errorf("failed to marshal body: %w", err)
+		}
+		requestInput.Body = jsonBody
+	} else {
+		if bodyInterface != nil {
+			bodyValue := reflect.ValueOf(bodyInterface)
+
+			if requestInput.Method == "" {
+				requestInput.Method = http.MethodPost
+			}
+			if requestInput.Headers.Get("Content-Type") == "" {
+				if v, ok := reflect.TypeAssert[[]byte](bodyValue); ok {
+					requestInput.Headers.Set("Content-Type", "application/octet-stream")
+					requestInput.Body = v
+				} else if v, ok := reflect.TypeAssert[string](bodyValue); ok {
+					requestInput.Headers.Set("Content-Type", "text/plain")
+					requestInput.Body = []byte(v)
+				} else if v, ok := reflect.TypeAssert[fmt.Stringer](bodyValue); ok {
+					requestInput.Headers.Set("Content-Type", "string")
+					requestInput.Body = []byte(v.String())
+				}
+			} else {
+				switch requestInput.Headers.Get("Content-Type") {
+				case "application/json":
+					v, err := json.Marshal(bodyInterface)
+					if err != nil {
+						return requestInput, fmt.Errorf("failed to marshal body: %w", err)
+					}
+					requestInput.Body = v
+				default:
+					return requestInput, fmt.Errorf("unsupported content type: %s", requestInput.Headers.Get("Content-Type"))
+				}
+			}
+		}
+	}
+
+	if requestInput.Method == "" {
+		requestInput.Method = http.MethodGet
+	}
+	for name, value := range pathParamsMap {
+		requestInput.Path = strings.ReplaceAll(requestInput.Path, "{"+name+"}", url.PathEscape(value))
+	}
+
+	return requestInput, nil
+}
+
+func reflectValueToString(value reflect.Value) (string, error) {
+	if value.Kind() == reflect.String {
+		return value.String(), nil
+	} else if v, ok := reflect.TypeAssert[string](value); ok {
+		return v, nil
+	} else if v, ok := reflect.TypeAssert[int](value); ok {
+		return strconv.Itoa(v), nil
+	} else if v, ok := reflect.TypeAssert[int64](value); ok {
+		return strconv.FormatInt(v, 10), nil
+	} else if v, ok := reflect.TypeAssert[float64](value); ok {
+		return strconv.FormatFloat(v, 'f', -1, 64), nil
+	} else if v, ok := reflect.TypeAssert[fmt.Stringer](value); ok {
+		return v.String(), nil
+	}
+
+	return "", fmt.Errorf("unsupported value type: %s", value.Type())
+}
+
+func reflectListAllBlankStructFields(value reflect.Value) []reflect.StructField {
+	for value.Kind() == reflect.Ptr {
+		value = value.Elem()
+	}
+	if value.Kind() != reflect.Struct {
+		return nil
+	}
+
+	var blankStructFields []reflect.StructField
+	for i := range value.Type().NumField() {
+		structField := value.Type().Field(i)
+		if structField.Name == "_" {
+			blankStructFields = append(blankStructFields, structField)
+			continue
+		}
+
+		if structField.Anonymous {
+			blankStructFields = append(blankStructFields, reflectListAllBlankStructFields(value.FieldByName(structField.Name))...)
+			continue
+		}
+	}
+
+	return blankStructFields
+}
+
+func parseTagExtras(tagValue string) (map[string]bool, error) {
+	tagExtrasMap := map[string]bool{}
+
+	tagExtras := strings.Split(tagValue, ",")
+	for i, tagExtra := range tagExtras {
+		tagExtra = strings.TrimSpace(tagExtra)
+		if len(tagExtra) == 0 {
+			return nil, fmt.Errorf("invalid tag syntax: %s", tagValue)
+		}
+		tagExtras[i] = tagExtra
+	}
+
+	for _, tagExtra := range tagExtras {
+		tagExtrasMap[tagExtra] = true
+	}
+
+	return tagExtrasMap, nil
+}

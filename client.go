@@ -15,11 +15,13 @@ import (
 
 	"github.com/cenkalti/backoff/v5"
 	"github.com/tekkamanendless/httperror"
+	"github.com/tekkamanendless/restapiclient/wrap"
 )
 
 // Client is a client for a REST API.
 type Client interface {
 	Do(ctx context.Context, method string, path string, input any, output any, options ...Option) error
+	DoFull(ctx context.Context, input any, output any, options ...Option) error
 	Config() RequestConfig
 	WithOptions(options ...Option) Client
 }
@@ -317,6 +319,32 @@ func (c *clientStruct) Do(ctx context.Context, method string, path string, input
 		}
 		return false, backoff.Permanent(err)
 	}, requestConfig.BackOffOptions...)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+// DoFull is a convenience function that Does The Right Thing based on the metadata provided in the
+// input struct.
+//
+// See the full documentation in [wrap.ParseRequestInput] for more details.
+func (c *clientStruct) DoFull(ctx context.Context, input any, output any, options ...Option) error {
+	requestInput, err := wrap.ParseRequestInput(input)
+	if err != nil {
+		return err
+	}
+
+	var requestOptions []Option
+	for name, values := range requestInput.Headers {
+		requestOptions = append(requestOptions, OptionHeader(name, values...))
+	}
+	for name, values := range requestInput.QueryParams {
+		requestOptions = append(requestOptions, OptionQuery(name, values...))
+	}
+	requestOptions = append(requestOptions, options...)
+
+	err = c.Do(ctx, requestInput.Method, requestInput.Path, requestInput.Body, output, requestOptions...)
 	if err != nil {
 		return err
 	}
