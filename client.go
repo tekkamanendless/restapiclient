@@ -153,7 +153,7 @@ func (c *clientStruct) Do(ctx context.Context, method string, path string, input
 				reader = bytes.NewReader(contents)
 			case strings.HasPrefix(contentType, "application/x-www-form-urlencoded"):
 				inputBytes := []byte(fmt.Sprintf("%s", input))
-				slog.LogAttrs(ctx, slog.LevelInfo, fmt.Sprintf("Body: %s", inputBytes))
+				slog.LogAttrs(ctx, slog.LevelDebug, fmt.Sprintf("Body: %s", inputBytes))
 				reader = bytes.NewReader(inputBytes)
 			case strings.HasPrefix(contentType, "multipart/form-data;"):
 				inputBytes := []byte(fmt.Sprintf("%s", input))
