@@ -25,12 +25,12 @@ func ExampleClient() {
 	fmt.Println(string(output))
 }
 
-// ExampleClient_Do_restAPI demonstrates how to use the client to make a REST API request
-// using the Do function.
+// ExampleClient_doRestAPI demonstrates how to use the client to make a REST API request
+// using the [Client.Do] function.
 //
 // This example uses the Free Currency Exchange Rates API from this GitHub project:
 // https://github.com/fawazahmed0/exchange-api
-func ExampleClient_Do_restAPI() {
+func ExampleClient_doRestAPI() {
 	ctx := context.Background()
 
 	client := restapiclient.New(
@@ -54,12 +54,12 @@ func ExampleClient_Do_restAPI() {
 	// Output: On 2024-03-06, 1 EUR was worth 1.084987 USD.
 }
 
-// ExampleClient_DoFull_restAPI demonstrates how to use the client to make a REST API request
-// using the DoFull function.
+// ExampleClient_doFullRestAPI demonstrates how to use the client to make a REST API request
+// using the [Client.DoFull] function.
 //
 // This example uses the Free Currency Exchange Rates API from this GitHub project:
 // https://github.com/fawazahmed0/exchange-api
-func ExampleClient_DoFull_restAPI() {
+func ExampleClient_doFullRestAPI() {
 	ctx := context.Background()
 
 	client := restapiclient.New(
