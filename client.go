@@ -5,6 +5,11 @@ import (
 )
 
 // Client is a client for a REST API.
+//
+// The [Client.Do] function is a direct way to make a request.
+//
+// The [Client.DoFull] function is a convenience function that Does The Right Thing based on the metadata provided in the
+// input struct.  See the full documentation in [wrap.ParseRequestInput] for more details.
 type Client interface {
 	// Do a request.
 	//
