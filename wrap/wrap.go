@@ -26,14 +26,27 @@ type RequestInput struct {
 // The following tags are supported:
 //
 //   - `api:"httpmethod[:<method>]"` The HTTP method to use for the request.
+//     If the method is provided in the tag, then it will be used as-is.  You may use a blank identifier ("_") instead of a named field.
 //   - `api:"httppath[:<path>]"` The path to use for the request.
+//     If the path is provided in the tag, then it will be used as-is.  You may use a blank identifier ("_") instead of a named field.
 //   - `api:"header:<name>[,<extra>]"` The header to use for the request.  Use "omitempty" to omit the header if the field is empty.
-//   - `api:"path:<name>"` The path parameter to use for the request.  Path parameters may be used in the path using `{name}`.
-//   - `api:"query:<name>[,<extra>]"` The query parameter to use for the request.  Use "omitempty" to omit the query parameter if the field is empty.  Use "comma" to join the values with a comma.
-//   - `api:"body"` The body to use for the request.  This will be encoded according to the content type of the request.
+//     If the name is provided in the tag, then it will be used as-is.  You may use a blank identifier ("_") instead of a named field.
+//     You may specify multiple fields with the same header name, and they will all be included in the request.
+//   - `api:"path:<name>"` The path parameter to use for the request.
+//     The path parameter should be sepcified in the `api:"httppath"` tag surrounded by squiggly brackets, such as `{name}`.
+//   - `api:"query:<name>[,<extra>]"` The query parameter to use for the request.
+//     Use "omitempty" to omit the query parameter if the field is empty.
+//     If this is a slice type, then the query parameter will be sent multiple times, once for each value in the slice.
+//     However, if "comma" is set, then the values will be joined with a comma and only a single query parameter will be sent.
+//   - `api:"body"` The body to use for the request.
+//     This will be encoded according to the Content-Type header of the request.
 //
-// If the input struct has any "form" or "json" tagged fields, then those fields will be
-// used to build the body of the request using the appropriate content type.
+// You do not have to specify the body directly via `api:"body"`; however, if you do, then it provides you with full control over how
+// the body is encoded.
+//
+// If you do not specify the body directly via `api:"body"`, then the following rules will be applied.
+// If the input struct has any "form" or "json" tagged fields, then those fields will be used to build the body of the request using the
+// appropriate content type.  Only those tagged fields will be included; other fields will be ignored.
 func ParseRequestInput(input any) (RequestInput, error) {
 	requestInput := RequestInput{
 		Method:      "",
