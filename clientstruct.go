@@ -312,7 +312,7 @@ func (c *clientStruct) DoFull(ctx context.Context, input any, output any, option
 	}
 	requestOptions = append(requestOptions, options...)
 
-	err = c.Do(ctx, requestInput.Method, requestInput.Path, requestInput.Body, output, requestOptions...)
+	err = c.Do(ctx, requestInput.Method, requestInput.Path, RawBytes(requestInput.Body), output, requestOptions...)
 	if err != nil {
 		return err
 	}
