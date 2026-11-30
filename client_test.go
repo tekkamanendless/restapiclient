@@ -111,6 +111,41 @@ func TestClient(t *testing.T) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			w.Write([]byte("Method Not Allowed"))
 			return
+		case "/public/post":
+			switch r.Method {
+			case http.MethodPost:
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					w.Write([]byte("Internal Server Error"))
+					return
+				}
+
+				output := struct {
+					Key1 string `json:"key1"`
+					Key2 int    `json:"key2"`
+				}{}
+				err = json.Unmarshal(body, &output)
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					w.Write([]byte("Bad Request"))
+					return
+				}
+
+				if output.Key1 == "value1" && output.Key2 == 1234 {
+					w.WriteHeader(http.StatusOK)
+					w.Write([]byte(`OK`))
+					return
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write([]byte(`{"code":99,"message":"Invalid values for key1 and key2."}`))
+				return
+			}
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			w.Write([]byte("Method Not Allowed"))
+			return
 		case "/public/redirect":
 			switch r.Method {
 			case http.MethodGet:
@@ -508,6 +543,61 @@ func TestClient(t *testing.T) {
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "custom/whatever-who-cares"))
 					require.ErrorIs(t, err, ErrClient)
 					require.ErrorIs(t, err, ErrClientInvalidInput)
+				})
+
+				t.Run("Post with structured input", func(t *testing.T) {
+					t.Run("Do", func(t *testing.T) {
+						input := struct {
+							Key1 string `json:"key1"`
+							Key2 int    `json:"key2"`
+						}{
+							Key1: "value1",
+							Key2: 1234,
+						}
+						var output RawBytes
+						err := client.Do(ctx, http.MethodPost, "/public/post", input, &output)
+						require.NoError(t, err)
+						require.Equal(t, `OK`, string(output))
+					})
+					t.Run("DoFull", func(t *testing.T) {
+						t.Run("Direct", func(t *testing.T) {
+							input := struct {
+								_    string `api:"httppath:/public/post"`
+								_    string `api:"httpmethod:POST"`
+								_    string `api:"header:Content-Type:application/json"`
+								Key1 string `json:"key1"`
+								Key2 int    `json:"key2"`
+							}{
+								Key1: "value1",
+								Key2: 1234,
+							}
+							var output RawBytes
+							err := client.DoFull(ctx, input, &output)
+							require.NoError(t, err)
+							require.Equal(t, `OK`, string(output))
+						})
+						t.Run("Indirect", func(t *testing.T) {
+							type BodyPayload struct {
+								Key1 string `json:"key1"`
+								Key2 int    `json:"key2"`
+							}
+							input := struct {
+								_    string      `api:"httppath:/public/post"`
+								_    string      `api:"httpmethod:POST"`
+								_    string      `api:"header:Content-Type:application/json"`
+								Body BodyPayload `api:"body"`
+							}{
+								Body: BodyPayload{
+									Key1: "value1",
+									Key2: 1234,
+								},
+							}
+							var output RawBytes
+							err := client.DoFull(ctx, input, &output)
+							require.NoError(t, err)
+							require.Equal(t, `OK`, string(output))
+						})
+					})
 				})
 			})
 		})
