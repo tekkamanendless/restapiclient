@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"slices"
-	"strconv"
 	"strings"
 
+	"github.com/tekkamanendless/restapiclient/reflecthelper"
 	"github.com/tekkamanendless/restapiclient/tag/header"
+	"github.com/tekkamanendless/restapiclient/tag/path"
 	"github.com/tekkamanendless/restapiclient/tag/query"
 )
 
@@ -32,11 +32,19 @@ type RequestInput struct {
 //     If the method is provided in the tag, then it will be used as-is.  You may use a blank identifier ("_") instead of a named field.
 //   - `api:"httppath[:<path>]"` The path to use for the request.
 //     If the path is provided in the tag, then it will be used as-is.  You may use a blank identifier ("_") instead of a named field.
+//   - `header:"<name>[,<extra>]"` The header to use for the request.  Use "omitempty" to omit the header if the field is empty.
+//     If the name is provided in the tag, then it will be used as-is.  You may use a blank identifier ("_") instead of a named field.
+//     You may specify multiple fields with the same header name, and they will all be included in the request.
 //   - `api:"header:<name>[,<extra>]"` The header to use for the request.  Use "omitempty" to omit the header if the field is empty.
 //     If the name is provided in the tag, then it will be used as-is.  You may use a blank identifier ("_") instead of a named field.
 //     You may specify multiple fields with the same header name, and they will all be included in the request.
+//   - `path:"name"` The path parameter to use for the request.
 //   - `api:"path:<name>"` The path parameter to use for the request.
 //     The path parameter should be sepcified in the `api:"httppath"` tag surrounded by squiggly brackets, such as `{name}`.
+//   - `query:"name[,<extra>]"` The query parameter to use for the request.
+//     Use "omitempty" to omit the query parameter if the field is empty.
+//     If this is a slice type, then the query parameter will be sent multiple times, once for each value in the slice.
+//     However, if "comma" is set, then the values will be joined with a comma and only a single query parameter will be sent.
 //   - `api:"query:<name>[,<extra>]"` The query parameter to use for the request.
 //     Use "omitempty" to omit the query parameter if the field is empty.
 //     If this is a slice type, then the query parameter will be sent multiple times, once for each value in the slice.
@@ -74,7 +82,7 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	pathParamsMap := map[string]string{}
 
 	// First pass: parse all the "api" tagged fields.
-	relevantStructFields := reflectListAllBlankStructFields(inputValue)
+	relevantStructFields := reflecthelper.ReflectListAllBlankStructFields(inputValue)
 	relevantStructFields = append(relevantStructFields, reflect.VisibleFields(inputValue.Type())...)
 	for _, structField := range relevantStructFields {
 		fieldValue := inputValue.FieldByName(structField.Name)
@@ -93,7 +101,7 @@ func ParseRequestInput(input any) (RequestInput, error) {
 				if apiTagValue != "" {
 					requestInput.Method = strings.ToUpper(apiTagValue)
 				} else {
-					stringValue, err := reflectValueToString(fieldValue)
+					stringValue, err := reflecthelper.ReflectValueToString(fieldValue)
 					if err != nil {
 						return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
 					}
@@ -103,95 +111,31 @@ func ParseRequestInput(input any) (RequestInput, error) {
 				if apiTagValue != "" {
 					requestInput.Path = apiTagValue
 				} else {
-					stringValue, err := reflectValueToString(fieldValue)
+					stringValue, err := reflecthelper.ReflectValueToString(fieldValue)
 					if err != nil {
 						return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
 					}
 					requestInput.Path = stringValue
 				}
 			case "path":
-				pathParameterParts := strings.SplitN(apiTagValue, ",", 2)
-				pathParameterName := strings.TrimSpace(pathParameterParts[0])
-				var pathParameterExtraString string
-				if len(pathParameterParts) > 1 {
-					pathParameterExtraString = strings.TrimSpace(pathParameterParts[1])
-				}
-				if len(pathParameterExtraString) > 0 {
-					return requestInput, fmt.Errorf("unsupported path parameter extra: %s", pathParameterExtraString)
+				tag, err := path.ParseTag(apiTagValue)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to parse query tag: %w", err)
 				}
 
-				stringValue, err := reflectValueToString(fieldValue)
+				err = path.ApplyTag(tag, fieldValue, pathParamsMap)
 				if err != nil {
-					return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+					return requestInput, fmt.Errorf("failed to apply query tag: %w", err)
 				}
-				pathParamsMap[pathParameterName] = stringValue
 			case "query":
 				tag, err := query.ParseTag(apiTagValue)
 				if err != nil {
 					return requestInput, fmt.Errorf("failed to parse query tag: %w", err)
 				}
 
-				if tag.Value != nil {
-					if *tag.Value != "" || !tag.OmitEmpty {
-						requestInput.QueryParams.Add(tag.Name, *tag.Value)
-					}
-				} else {
-					if fieldValue.Kind() == reflect.Slice {
-						var individualValues []string
-						for i := 0; i < fieldValue.Len(); i++ {
-							switch v := fieldValue.Index(i).Interface().(type) {
-							case QueryEncoder:
-								emptyParams := url.Values{}
-								err := v.EncodeValues(tag.Name, &emptyParams)
-								if err != nil {
-									return requestInput, fmt.Errorf("failed to encode value: %w", err)
-								}
-								if len(emptyParams) > 0 {
-									individualValues = append(individualValues, emptyParams[tag.Name]...)
-								}
-							default:
-								stringValue, err := reflectValueToString(fieldValue.Index(i))
-								if err != nil {
-									return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
-								}
-								individualValues = append(individualValues, stringValue)
-							}
-						}
-
-						if !tag.CommaSeparated {
-							for _, individualValue := range individualValues {
-								requestInput.QueryParams.Add(tag.Name, individualValue)
-							}
-						} else {
-							if len(individualValues) > 0 || !tag.OmitEmpty {
-								requestInput.QueryParams.Add(tag.Name, strings.Join(individualValues, ","))
-							}
-						}
-					} else {
-						if fieldValue.IsZero() && tag.OmitEmpty {
-							// We have been asked to omit empty values.
-						} else {
-							switch v := fieldValue.Interface().(type) {
-							case QueryEncoder:
-								emptyParams := url.Values{}
-								err := v.EncodeValues(tag.Name, &emptyParams)
-								if err != nil {
-									return requestInput, fmt.Errorf("failed to encode value: %w", err)
-								}
-								if len(emptyParams) > 0 {
-									for _, stringValue := range emptyParams[tag.Name] {
-										requestInput.QueryParams.Add(tag.Name, stringValue)
-									}
-								}
-							default:
-								stringValue, err := reflectValueToString(fieldValue)
-								if err != nil {
-									return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
-								}
-								requestInput.QueryParams.Add(tag.Name, stringValue)
-							}
-						}
-					}
+				err = query.ApplyTag(tag, fieldValue, &requestInput.QueryParams)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to apply query tag: %w", err)
 				}
 			case "header":
 				tag, err := header.ParseTag(apiTagValue)
@@ -199,20 +143,9 @@ func ParseRequestInput(input any) (RequestInput, error) {
 					return requestInput, fmt.Errorf("failed to parse header tag: %w", err)
 				}
 
-				if tag.Value != nil {
-					if *tag.Value != "" || !tag.OmitEmpty {
-						if !slices.Contains(requestInput.Headers.Values(tag.Name), *tag.Value) {
-							requestInput.Headers.Add(tag.Name, *tag.Value)
-						}
-					}
-				} else {
-					stringValue, err := reflectValueToString(fieldValue)
-					if err != nil {
-						return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
-					}
-					if !slices.Contains(requestInput.Headers.Values(tag.Name), stringValue) {
-						requestInput.Headers.Add(tag.Name, stringValue)
-					}
+				err = header.ApplyTag(tag, fieldValue, &requestInput.Headers)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to apply query tag: %w", err)
 				}
 			case "body":
 				bodyInterface = fieldValue.Interface()
@@ -224,14 +157,44 @@ func ParseRequestInput(input any) (RequestInput, error) {
 				}
 			}
 
+			if tagString := structField.Tag.Get("path"); tagString != "" {
+				tag, err := path.ParseTag(tagString)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to parse path tag: %w", err)
+				}
+
+				err = path.ApplyTag(tag, fieldValue, pathParamsMap)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to apply path tag: %w", err)
+				}
+			}
 			if tagString := structField.Tag.Get("query"); tagString != "" {
-				// TODO: Parse the query tag.
+				tag, err := query.ParseTag(tagString)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to parse query tag: %w", err)
+				}
+
+				err = query.ApplyTag(tag, fieldValue, &requestInput.QueryParams)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to apply query tag: %w", err)
+				}
 			}
 			if tagString := structField.Tag.Get("header"); tagString != "" {
-				// TODO: Parse the header tag.
+				tag, err := header.ParseTag(tagString)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to parse header tag: %w", err)
+				}
+
+				err = header.ApplyTag(tag, fieldValue, &requestInput.Headers)
+				if err != nil {
+					return requestInput, fmt.Errorf("failed to apply header tag: %w", err)
+				}
 			}
 		}
 	}
+
+	// Remove duplicate headers.
+	requestInput.Headers = removeDuplicateHeaders(requestInput.Headers)
 
 	// Second pass: apply any logic.
 	if len(tagFieldsMap["form"]) > 0 {
@@ -278,7 +241,7 @@ func ParseRequestInput(input any) (RequestInput, error) {
 				continue
 			}
 
-			stringValue, err := reflectValueToString(fieldValue)
+			stringValue, err := reflecthelper.ReflectValueToString(fieldValue)
 			if err != nil {
 				return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
 			}
@@ -329,49 +292,6 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	}
 
 	return requestInput, nil
-}
-
-func reflectValueToString(value reflect.Value) (string, error) {
-	if value.Kind() == reflect.String {
-		return value.String(), nil
-	} else if v, ok := reflect.TypeAssert[string](value); ok {
-		return v, nil
-	} else if v, ok := reflect.TypeAssert[int](value); ok {
-		return strconv.Itoa(v), nil
-	} else if v, ok := reflect.TypeAssert[int64](value); ok {
-		return strconv.FormatInt(v, 10), nil
-	} else if v, ok := reflect.TypeAssert[float64](value); ok {
-		return strconv.FormatFloat(v, 'f', -1, 64), nil
-	} else if v, ok := reflect.TypeAssert[fmt.Stringer](value); ok {
-		return v.String(), nil
-	}
-
-	return "", fmt.Errorf("unsupported value type: %s", value.Type())
-}
-
-func reflectListAllBlankStructFields(value reflect.Value) []reflect.StructField {
-	for value.Kind() == reflect.Ptr {
-		value = value.Elem()
-	}
-	if value.Kind() != reflect.Struct {
-		return nil
-	}
-
-	var blankStructFields []reflect.StructField
-	for i := range value.Type().NumField() {
-		structField := value.Type().Field(i)
-		if structField.Name == "_" {
-			blankStructFields = append(blankStructFields, structField)
-			continue
-		}
-
-		if structField.Anonymous {
-			blankStructFields = append(blankStructFields, reflectListAllBlankStructFields(value.FieldByName(structField.Name))...)
-			continue
-		}
-	}
-
-	return blankStructFields
 }
 
 func parseTagExtras(tagValue string) (map[string]bool, error) {
@@ -541,4 +461,22 @@ func ConvertBodyToBytes(contentType string, bodyInterface any) (newContentType s
 	}
 
 	return newContentType, newBytes, nil
+}
+
+func removeDuplicateHeaders(headers http.Header) http.Header {
+	usedHeaders := map[string]map[string]bool{}
+
+	newHeaders := http.Header{}
+	for name, values := range headers {
+		if _, ok := usedHeaders[name]; !ok {
+			usedHeaders[name] = map[string]bool{}
+		}
+		for _, value := range values {
+			if _, ok := usedHeaders[name][value]; !ok {
+				usedHeaders[name][value] = true
+				newHeaders.Add(name, value)
+			}
+		}
+	}
+	return newHeaders
 }

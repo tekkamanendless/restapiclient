@@ -2,8 +2,11 @@ package header
 
 import (
 	"fmt"
-	"net/url"
+	"net/http"
+	"reflect"
 	"strings"
+
+	"github.com/tekkamanendless/restapiclient/reflecthelper"
 )
 
 // Tag is a struct that represents a header tag.
@@ -58,8 +61,76 @@ func ParseTag(tagString string) (Tag, error) {
 	return output, nil
 }
 
-func ApplyTag(tag Tag, value, values *url.Values) error {
+func ApplyTag(tag Tag, value reflect.Value, headers *http.Header) error {
+	if tag.Value != nil {
+		if *tag.Value != "" || !tag.OmitEmpty {
+			headers.Add(tag.Name, *tag.Value)
+		}
+		return nil
+	}
+
+	if value.Kind() == reflect.Slice {
+		var individualValues []string
+		for i := 0; i < value.Len(); i++ {
+			switch v := value.Index(i).Interface().(type) {
+			case HeaderEncoder:
+				emptyHeaders := http.Header{}
+				err := v.EncodeHeaders(tag.Name, &emptyHeaders)
+				if err != nil {
+					return fmt.Errorf("failed to encode value: %w", err)
+				}
+				if len(emptyHeaders) > 0 {
+					individualValues = append(individualValues, emptyHeaders[tag.Name]...)
+				}
+			default:
+				stringValue, err := reflecthelper.ReflectValueToString(value.Index(i))
+				if err != nil {
+					return fmt.Errorf("failed to convert value to string: %w", err)
+				}
+				individualValues = append(individualValues, stringValue)
+			}
+		}
+
+		if !tag.CommaSeparated {
+			for _, individualValue := range individualValues {
+				headers.Add(tag.Name, individualValue)
+			}
+		} else {
+			if len(individualValues) > 0 || !tag.OmitEmpty {
+				headers.Add(tag.Name, strings.Join(individualValues, ","))
+			}
+		}
+		return nil
+	}
+
+	if value.IsZero() && tag.OmitEmpty {
+		// We have been asked to omit empty values.
+		return nil
+	}
+
+	switch v := value.Interface().(type) {
+	case HeaderEncoder:
+		emptyHeaders := http.Header{}
+		err := v.EncodeHeaders(tag.Name, &emptyHeaders)
+		if err != nil {
+			return fmt.Errorf("failed to encode value: %w", err)
+		}
+		if len(emptyHeaders) > 0 {
+			for name, values := range emptyHeaders {
+				for _, stringValue := range values {
+					headers.Add(name, stringValue)
+				}
+			}
+		}
+	default:
+		stringValue, err := reflecthelper.ReflectValueToString(value)
+		if err != nil {
+			return fmt.Errorf("failed to convert value to string: %w", err)
+		}
+		headers.Add(tag.Name, stringValue)
+	}
 	return nil
+
 }
 
 func parseTagExtras(tagValue string) (map[string]bool, error) {

@@ -8,11 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tekkamanendless/restapiclient/tag/query"
 )
 
 type JustDate time.Time
 
-var _ QueryEncoder = (*JustDate)(nil)
+var _ query.QueryEncoder = (*JustDate)(nil)
 
 func (j JustDate) EncodeValues(key string, v *url.Values) error {
 	s := time.Time(j).Format("2006-01-02")

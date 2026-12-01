@@ -3,7 +3,10 @@ package query
 import (
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
+
+	"github.com/tekkamanendless/restapiclient/reflecthelper"
 )
 
 // Tag is a struct that represents a query parameter tag.
@@ -58,7 +61,74 @@ func ParseTag(tagString string) (Tag, error) {
 	return output, nil
 }
 
-func ApplyTag(tag Tag, value, values *url.Values) error {
+func ApplyTag(tag Tag, value reflect.Value, queryParameters *url.Values) error {
+	if tag.Value != nil {
+		if *tag.Value != "" || !tag.OmitEmpty {
+			queryParameters.Add(tag.Name, *tag.Value)
+		}
+		return nil
+	}
+
+	if value.Kind() == reflect.Slice {
+		var individualValues []string
+		for i := 0; i < value.Len(); i++ {
+			switch v := value.Index(i).Interface().(type) {
+			case QueryEncoder:
+				emptyParams := url.Values{}
+				err := v.EncodeValues(tag.Name, &emptyParams)
+				if err != nil {
+					return fmt.Errorf("failed to encode value: %w", err)
+				}
+				if len(emptyParams) > 0 {
+					individualValues = append(individualValues, emptyParams[tag.Name]...)
+				}
+			default:
+				stringValue, err := reflecthelper.ReflectValueToString(value.Index(i))
+				if err != nil {
+					return fmt.Errorf("failed to convert value to string: %w", err)
+				}
+				individualValues = append(individualValues, stringValue)
+			}
+		}
+
+		if !tag.CommaSeparated {
+			for _, individualValue := range individualValues {
+				queryParameters.Add(tag.Name, individualValue)
+			}
+		} else {
+			if len(individualValues) > 0 || !tag.OmitEmpty {
+				queryParameters.Add(tag.Name, strings.Join(individualValues, ","))
+			}
+		}
+		return nil
+	}
+
+	if value.IsZero() && tag.OmitEmpty {
+		// We have been asked to omit empty values.
+		return nil
+	}
+
+	switch v := value.Interface().(type) {
+	case QueryEncoder:
+		emptyParams := url.Values{}
+		err := v.EncodeValues(tag.Name, &emptyParams)
+		if err != nil {
+			return fmt.Errorf("failed to encode value: %w", err)
+		}
+		if len(emptyParams) > 0 {
+			for name, values := range emptyParams {
+				for _, stringValue := range values {
+					queryParameters.Add(name, stringValue)
+				}
+			}
+		}
+	default:
+		stringValue, err := reflecthelper.ReflectValueToString(value)
+		if err != nil {
+			return fmt.Errorf("failed to convert value to string: %w", err)
+		}
+		queryParameters.Add(tag.Name, stringValue)
+	}
 	return nil
 }
 
