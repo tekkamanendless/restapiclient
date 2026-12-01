@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tekkamanendless/restapiclient/tag/header"
+	"github.com/tekkamanendless/restapiclient/tag/query"
 )
 
 // RequestInput is the full input for a request, parsed from an input struct using
@@ -55,7 +58,7 @@ func ParseRequestInput(input any) (RequestInput, error) {
 		Headers:     http.Header{},
 		Body:        nil,
 	}
-	supportedTags := []string{"form", "json"}
+	supportedBodyTags := []string{"form", "json"}
 
 	inputValue := reflect.ValueOf(input)
 	for inputValue.Kind() == reflect.Ptr {
@@ -76,180 +79,157 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	for _, structField := range relevantStructFields {
 		fieldValue := inputValue.FieldByName(structField.Name)
 
-		for _, tagName := range supportedTags {
-			if _, ok := structField.Tag.Lookup(tagName); ok {
-				tagFieldsMap[tagName] = append(tagFieldsMap[tagName], structField)
+		if apiTag := structField.Tag.Get("api"); apiTag != "" {
+			apiTagParts := strings.SplitN(apiTag, ":", 2)
+
+			apiTagName := strings.TrimSpace(apiTagParts[0])
+			var apiTagValue string
+			if len(apiTagParts) > 1 {
+				apiTagValue = strings.TrimSpace(apiTagParts[1])
 			}
-		}
 
-		apiTag := structField.Tag.Get("api")
-		if apiTag == "" {
-			continue
-		}
+			switch apiTagName {
+			case "httpmethod":
+				if apiTagValue != "" {
+					requestInput.Method = strings.ToUpper(apiTagValue)
+				} else {
+					stringValue, err := reflectValueToString(fieldValue)
+					if err != nil {
+						return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+					}
+					requestInput.Method = strings.ToUpper(stringValue)
+				}
+			case "httppath":
+				if apiTagValue != "" {
+					requestInput.Path = apiTagValue
+				} else {
+					stringValue, err := reflectValueToString(fieldValue)
+					if err != nil {
+						return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+					}
+					requestInput.Path = stringValue
+				}
+			case "path":
+				pathParameterParts := strings.SplitN(apiTagValue, ",", 2)
+				pathParameterName := strings.TrimSpace(pathParameterParts[0])
+				var pathParameterExtraString string
+				if len(pathParameterParts) > 1 {
+					pathParameterExtraString = strings.TrimSpace(pathParameterParts[1])
+				}
+				if len(pathParameterExtraString) > 0 {
+					return requestInput, fmt.Errorf("unsupported path parameter extra: %s", pathParameterExtraString)
+				}
 
-		apiTagParts := strings.SplitN(apiTag, ":", 2)
-
-		apiTagName := strings.TrimSpace(apiTagParts[0])
-		var apiTagValue string
-		if len(apiTagParts) > 1 {
-			apiTagValue = strings.TrimSpace(apiTagParts[1])
-		}
-
-		switch apiTagName {
-		case "httpmethod":
-			if apiTagValue != "" {
-				requestInput.Method = strings.ToUpper(apiTagValue)
-			} else {
 				stringValue, err := reflectValueToString(fieldValue)
 				if err != nil {
 					return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
 				}
-				requestInput.Method = strings.ToUpper(stringValue)
-			}
-		case "httppath":
-			if apiTagValue != "" {
-				requestInput.Path = apiTagValue
-			} else {
-				stringValue, err := reflectValueToString(fieldValue)
+				pathParamsMap[pathParameterName] = stringValue
+			case "query":
+				tag, err := query.ParseTag(apiTagValue)
 				if err != nil {
-					return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
-				}
-				requestInput.Path = stringValue
-			}
-		case "path":
-			pathParameterParts := strings.SplitN(apiTagValue, ",", 2)
-			pathParameterName := strings.TrimSpace(pathParameterParts[0])
-			var pathParameterExtraString string
-			if len(pathParameterParts) > 1 {
-				pathParameterExtraString = strings.TrimSpace(pathParameterParts[1])
-			}
-			if len(pathParameterExtraString) > 0 {
-				return requestInput, fmt.Errorf("unsupported path parameter extra: %s", pathParameterExtraString)
-			}
-
-			stringValue, err := reflectValueToString(fieldValue)
-			if err != nil {
-				return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
-			}
-			pathParamsMap[pathParameterName] = stringValue
-		case "query":
-			queryParameterParts := strings.SplitN(apiTagValue, ",", 2)
-			queryParameterName := strings.TrimSpace(queryParameterParts[0])
-			var queryParameterExtraString string
-			if len(queryParameterParts) > 1 {
-				queryParameterExtraString = strings.TrimSpace(queryParameterParts[1])
-			}
-			var queryParameterExtraMap map[string]bool
-			if len(queryParameterExtraString) > 0 {
-				var err error
-				queryParameterExtraMap, err = parseTagExtras(queryParameterExtraString)
-				if err != nil {
-					return requestInput, fmt.Errorf("failed to parse query parameter extra: %w", err)
-				}
-			}
-
-			isCommaSeparated := false
-			isOmitEmpty := false
-			for queryParameterExtra := range queryParameterExtraMap {
-				switch queryParameterExtra {
-				case "comma":
-					isCommaSeparated = true
-				case "omitempty":
-					isOmitEmpty = true
-				default:
-					return requestInput, fmt.Errorf("unsupported query parameter extra: %s", queryParameterExtra)
-				}
-			}
-
-			if fieldValue.Kind() == reflect.Slice {
-				var individualValues []string
-				for i := 0; i < fieldValue.Len(); i++ {
-					switch v := fieldValue.Index(i).Interface().(type) {
-					case QueryEncoder:
-						emptyParams := url.Values{}
-						err := v.EncodeValues(queryParameterName, &emptyParams)
-						if err != nil {
-							return requestInput, fmt.Errorf("failed to encode value: %w", err)
-						}
-						if len(emptyParams) > 0 {
-							individualValues = append(individualValues, emptyParams[queryParameterName]...)
-						}
-					default:
-						stringValue, err := reflectValueToString(fieldValue.Index(i))
-						if err != nil {
-							return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
-						}
-						individualValues = append(individualValues, stringValue)
-					}
+					return requestInput, fmt.Errorf("failed to parse query tag: %w", err)
 				}
 
-				if !isCommaSeparated {
-					for _, individualValue := range individualValues {
-						requestInput.QueryParams.Add(queryParameterName, individualValue)
+				if tag.Value != nil {
+					if *tag.Value != "" || !tag.OmitEmpty {
+						requestInput.QueryParams.Add(tag.Name, *tag.Value)
 					}
 				} else {
-					if len(individualValues) > 0 || !isOmitEmpty {
-						requestInput.QueryParams.Add(queryParameterName, strings.Join(individualValues, ","))
-					}
-				}
-			} else {
-				if fieldValue.IsZero() && isOmitEmpty {
-					// We have been asked to omit empty values.
-				} else {
-					switch v := fieldValue.Interface().(type) {
-					case QueryEncoder:
-						emptyParams := url.Values{}
-						err := v.EncodeValues(queryParameterName, &emptyParams)
-						if err != nil {
-							return requestInput, fmt.Errorf("failed to encode value: %w", err)
-						}
-						if len(emptyParams) > 0 {
-							for _, stringValue := range emptyParams[queryParameterName] {
-								requestInput.QueryParams.Add(queryParameterName, stringValue)
+					if fieldValue.Kind() == reflect.Slice {
+						var individualValues []string
+						for i := 0; i < fieldValue.Len(); i++ {
+							switch v := fieldValue.Index(i).Interface().(type) {
+							case QueryEncoder:
+								emptyParams := url.Values{}
+								err := v.EncodeValues(tag.Name, &emptyParams)
+								if err != nil {
+									return requestInput, fmt.Errorf("failed to encode value: %w", err)
+								}
+								if len(emptyParams) > 0 {
+									individualValues = append(individualValues, emptyParams[tag.Name]...)
+								}
+							default:
+								stringValue, err := reflectValueToString(fieldValue.Index(i))
+								if err != nil {
+									return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+								}
+								individualValues = append(individualValues, stringValue)
 							}
 						}
-					default:
-						stringValue, err := reflectValueToString(fieldValue)
-						if err != nil {
-							return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+
+						if !tag.CommaSeparated {
+							for _, individualValue := range individualValues {
+								requestInput.QueryParams.Add(tag.Name, individualValue)
+							}
+						} else {
+							if len(individualValues) > 0 || !tag.OmitEmpty {
+								requestInput.QueryParams.Add(tag.Name, strings.Join(individualValues, ","))
+							}
 						}
-						requestInput.QueryParams.Add(queryParameterName, stringValue)
+					} else {
+						if fieldValue.IsZero() && tag.OmitEmpty {
+							// We have been asked to omit empty values.
+						} else {
+							switch v := fieldValue.Interface().(type) {
+							case QueryEncoder:
+								emptyParams := url.Values{}
+								err := v.EncodeValues(tag.Name, &emptyParams)
+								if err != nil {
+									return requestInput, fmt.Errorf("failed to encode value: %w", err)
+								}
+								if len(emptyParams) > 0 {
+									for _, stringValue := range emptyParams[tag.Name] {
+										requestInput.QueryParams.Add(tag.Name, stringValue)
+									}
+								}
+							default:
+								stringValue, err := reflectValueToString(fieldValue)
+								if err != nil {
+									return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+								}
+								requestInput.QueryParams.Add(tag.Name, stringValue)
+							}
+						}
 					}
 				}
-			}
-		case "header":
-			headerParts := strings.SplitN(apiTagValue, ",", 2)
-			headerName := strings.TrimSpace(headerParts[0])
-			var headerValue string
-			if strings.Contains(headerName, ":") {
-				headerNameParts := strings.SplitN(headerName, ":", 2)
-				headerName = strings.TrimSpace(headerNameParts[0])
-				headerValue = strings.TrimSpace(headerNameParts[1])
-			}
-
-			var headerExtraString string
-			if len(headerParts) > 1 {
-				headerExtraString = strings.TrimSpace(headerParts[1])
-			}
-			if len(headerExtraString) > 0 {
-				return requestInput, fmt.Errorf("unsupported header extra: %s", headerExtraString)
-			}
-
-			if headerValue != "" {
-				if !slices.Contains(requestInput.Headers.Values(headerName), headerValue) {
-					requestInput.Headers.Add(headerName, headerValue)
-				}
-			} else {
-				stringValue, err := reflectValueToString(fieldValue)
+			case "header":
+				tag, err := header.ParseTag(apiTagValue)
 				if err != nil {
-					return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+					return requestInput, fmt.Errorf("failed to parse header tag: %w", err)
 				}
-				if !slices.Contains(requestInput.Headers.Values(headerName), stringValue) {
-					requestInput.Headers.Add(headerName, stringValue)
+
+				if tag.Value != nil {
+					if *tag.Value != "" || !tag.OmitEmpty {
+						if !slices.Contains(requestInput.Headers.Values(tag.Name), *tag.Value) {
+							requestInput.Headers.Add(tag.Name, *tag.Value)
+						}
+					}
+				} else {
+					stringValue, err := reflectValueToString(fieldValue)
+					if err != nil {
+						return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+					}
+					if !slices.Contains(requestInput.Headers.Values(tag.Name), stringValue) {
+						requestInput.Headers.Add(tag.Name, stringValue)
+					}
+				}
+			case "body":
+				bodyInterface = fieldValue.Interface()
+			}
+		} else {
+			for _, tagName := range supportedBodyTags {
+				if _, ok := structField.Tag.Lookup(tagName); ok {
+					tagFieldsMap[tagName] = append(tagFieldsMap[tagName], structField)
 				}
 			}
-		case "body":
-			bodyInterface = fieldValue.Interface()
+
+			if tagString := structField.Tag.Get("query"); tagString != "" {
+				// TODO: Parse the query tag.
+			}
+			if tagString := structField.Tag.Get("header"); tagString != "" {
+				// TODO: Parse the header tag.
+			}
 		}
 	}
 
