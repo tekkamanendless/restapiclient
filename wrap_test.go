@@ -4,10 +4,21 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type JustDate time.Time
+
+var _ QueryEncoder = (*JustDate)(nil)
+
+func (j JustDate) EncodeValues(key string, v *url.Values) error {
+	s := time.Time(j).Format("2006-01-02")
+	v.Set(key, s)
+	return nil
+}
 
 func TestParseRequestInput(t *testing.T) {
 	t.Run("Trivial", func(t *testing.T) {
@@ -193,6 +204,30 @@ func TestParseRequestInput(t *testing.T) {
 					Method:      http.MethodGet,
 					QueryParams: url.Values{},
 					Headers:     http.Header{},
+				}, requestInput)
+			})
+		})
+		t.Run("Custom", func(t *testing.T) {
+			t.Run("JustDate", func(t *testing.T) {
+				input := struct {
+					Date  JustDate   `api:"query:date"`
+					Dates []JustDate `api:"query:dates"`
+				}{
+					Date: JustDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
+					Dates: []JustDate{
+						JustDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
+						JustDate(time.Date(2026, time.January, 2, 12, 30, 0, 0, time.UTC)),
+					},
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method: http.MethodGet,
+					QueryParams: url.Values{
+						"date":  {"2026-01-01"},
+						"dates": {"2026-01-01", "2026-01-02"},
+					},
+					Headers: http.Header{},
 				}, requestInput)
 			})
 		})
