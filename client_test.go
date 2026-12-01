@@ -536,9 +536,20 @@ func TestClient(t *testing.T) {
 					require.Equal(t, http.StatusOK, output.Code)
 					require.Equal(t, `key1=value1`, string(output.Body))
 				})
-
-				t.Run("Post bad content type", func(t *testing.T) {
+				t.Run("Post bad content type but simple input", func(t *testing.T) {
 					input := []byte("key1=value1")
+					var output TestStruct
+					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "custom/whatever-who-cares"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/json", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `key1=value1`, string(output.Body))
+				})
+				t.Run("Post bad content type but difficult input", func(t *testing.T) {
+					input := map[string]any{
+						"key1": "value1",
+					}
 					var output TestStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "custom/whatever-who-cares"))
 					require.ErrorIs(t, err, ErrClient)

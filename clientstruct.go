@@ -15,7 +15,6 @@ import (
 
 	"github.com/cenkalti/backoff/v5"
 	"github.com/tekkamanendless/httperror"
-	"github.com/tekkamanendless/restapiclient/wrap"
 )
 
 // clientStruct is an client for a REST API.
@@ -98,66 +97,52 @@ func (c *clientStruct) Do(ctx context.Context, method string, path string, input
 	if !isNil(input) {
 		contentType := requestConfig.Header.Get("Content-Type")
 
-		if rawBytes, ok := input.(RawBytes); ok {
-			if contentType == "" {
-				contentType = "application/json"
-				requestConfig.Header.Set("Content-Type", contentType)
+		if contentType != "" {
+			// We were given a content type, so run it through our converter.
+			// This should Do The Right Thing cleanly for the cases that we support.
+			_, newBytes, err := ConvertBodyToBytes(contentType, input)
+			if err != nil {
+				return fmt.Errorf("%w: could not convert body to bytes: %w", ErrClientInvalidInput, err)
 			}
-
-			reader = bytes.NewReader(rawBytes)
-		} else if rawBytes, ok := input.(*RawBytes); ok {
-			if contentType == "" {
-				contentType = "application/json"
-				requestConfig.Header.Set("Content-Type", contentType)
-			}
-
-			reader = bytes.NewReader(*rawBytes)
-		} else if urlValues, ok := input.(url.Values); ok {
-			if contentType == "" {
-				contentType = "application/x-www-form-urlencoded"
-				requestConfig.Header.Set("Content-Type", contentType)
-			}
-
-			reader = bytes.NewReader([]byte(urlValues.Encode()))
-		} else if urlValues, ok := input.(*url.Values); ok {
-			if contentType == "" {
-				contentType = "application/x-www-form-urlencoded"
-				requestConfig.Header.Set("Content-Type", contentType)
-			}
-
-			reader = bytes.NewReader([]byte(urlValues.Encode()))
+			reader = bytes.NewReader(newBytes)
 		} else {
-			if contentType == "" {
-				contentType = "application/json"
-				requestConfig.Header.Set("Content-Type", contentType)
-			}
+			// We were not given a content type, so we need to guess what it is.
+			// For backward compatibility, we default to application/json except for very specific cases.
+			var newContentType string
+			var newBytes []byte
 
-			inputValue := reflect.ValueOf(input)
-
-			switch true {
-			case strings.HasPrefix(contentType, "application/json"):
-				contents, err := json.Marshal(input)
-				if err != nil {
-					return fmt.Errorf("%w: could not serialize JSON: %w", ErrClientInvalidInput, err)
-				}
-				reader = bytes.NewReader(contents)
-			case strings.HasPrefix(contentType, "application/x-www-form-urlencoded"):
-				inputBytes := []byte(fmt.Sprintf("%s", input))
-				slog.LogAttrs(ctx, slog.LevelDebug, fmt.Sprintf("Body: %s", inputBytes))
-				reader = bytes.NewReader(inputBytes)
-			case strings.HasPrefix(contentType, "multipart/form-data;"):
-				inputBytes := []byte(fmt.Sprintf("%s", input))
-				reader = bytes.NewReader(inputBytes)
-			case strings.HasPrefix(contentType, "text/"):
-				if inputValue.Kind() == reflect.String {
-					inputBytes := []byte(fmt.Sprintf("%s", input))
-					reader = bytes.NewReader(inputBytes)
-				} else if inputValue.Type().String() == "[]uint8" {
-					reader = bytes.NewReader(input.([]byte))
-				}
+			switch v := input.(type) {
+			case RawBytes:
+				newContentType = "application/json"
+				newBytes = v
+			case *RawBytes:
+				newContentType = "application/json"
+				newBytes = *v
+			case []byte:
+				newContentType = "application/json"
+				newBytes = v
+			case *[]byte:
+				newContentType = "application/json"
+				newBytes = *v
+			case url.Values:
+				newContentType = "application/x-www-form-urlencoded"
+				newBytes = []byte(v.Encode())
+			case *url.Values:
+				newContentType = "application/x-www-form-urlencoded"
+				newBytes = []byte(v.Encode())
 			default:
-				return fmt.Errorf("%w: unhandled content type: %s", ErrClientInvalidInput, contentType)
+				newContentType = "application/json"
+				var err error
+				newBytes, err = json.Marshal(input)
+				if err != nil {
+					return fmt.Errorf("%w: could not marshal body to JSON: %w", ErrClientInvalidInput, err)
+				}
 			}
+
+			if newContentType != "" {
+				requestConfig.Header.Set("Content-Type", newContentType)
+			}
+			reader = bytes.NewReader(newBytes)
 		}
 	}
 
@@ -298,7 +283,7 @@ func (c *clientStruct) Do(ctx context.Context, method string, path string, input
 
 // DoFull implements the Client interface.
 func (c *clientStruct) DoFull(ctx context.Context, input any, output any, options ...Option) error {
-	requestInput, err := wrap.ParseRequestInput(input)
+	requestInput, err := ParseRequestInput(input)
 	if err != nil {
 		return err
 	}
