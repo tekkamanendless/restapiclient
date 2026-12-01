@@ -17,6 +17,8 @@ func ReflectValueToString(value reflect.Value) (string, error) {
 		return strconv.FormatInt(v, 10), nil
 	} else if v, ok := reflect.TypeAssert[float64](value); ok {
 		return strconv.FormatFloat(v, 'f', -1, 64), nil
+	} else if v, ok := reflect.TypeAssert[bool](value); ok {
+		return strconv.FormatBool(v), nil
 	} else if v, ok := reflect.TypeAssert[fmt.Stringer](value); ok {
 		return v.String(), nil
 	}
