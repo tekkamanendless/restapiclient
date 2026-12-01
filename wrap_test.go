@@ -1,6 +1,7 @@
 package restapiclient
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"testing"
@@ -13,11 +14,19 @@ import (
 
 type JustDate time.Time
 
-var _ query.QueryEncoder = (*JustDate)(nil)
+var _ fmt.Stringer = (*JustDate)(nil)
 
-func (j JustDate) EncodeValues(key string, v *url.Values) error {
-	s := time.Time(j).Format("2006-01-02")
-	v.Set(key, s)
+func (j JustDate) String() string {
+	return time.Time(j).Format("2006-01-02")
+}
+
+type SplitDate time.Time
+
+var _ query.QueryEncoder = (*SplitDate)(nil)
+
+func (j SplitDate) EncodeValues(key string, v *url.Values) error {
+	v.Set(key+"-date", time.Time(j).Format("2006-01-02"))
+	v.Set(key+"-time", time.Time(j).Format("15:04:05"))
 	return nil
 }
 
@@ -227,6 +236,23 @@ func TestParseRequestInput(t *testing.T) {
 					QueryParams: url.Values{
 						"date":  {"2026-01-01"},
 						"dates": {"2026-01-01", "2026-01-02"},
+					},
+					Headers: http.Header{},
+				}, requestInput)
+			})
+			t.Run("SplitDate", func(t *testing.T) {
+				input := struct {
+					Date SplitDate `api:"query:date"`
+				}{
+					Date: SplitDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method: http.MethodGet,
+					QueryParams: url.Values{
+						"date-date": {"2026-01-01"},
+						"date-time": {"12:30:00"},
 					},
 					Headers: http.Header{},
 				}, requestInput)

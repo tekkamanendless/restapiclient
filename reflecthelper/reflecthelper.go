@@ -7,23 +7,35 @@ import (
 )
 
 func ReflectValueToString(value reflect.Value) (string, error) {
-	if value.Kind() == reflect.String {
-		return value.String(), nil
-	} else if v, ok := reflect.TypeAssert[string](value); ok {
-		return v, nil
-	} else if v, ok := reflect.TypeAssert[int](value); ok {
-		return strconv.Itoa(v), nil
-	} else if v, ok := reflect.TypeAssert[int64](value); ok {
-		return strconv.FormatInt(v, 10), nil
-	} else if v, ok := reflect.TypeAssert[float64](value); ok {
-		return strconv.FormatFloat(v, 'f', -1, 64), nil
-	} else if v, ok := reflect.TypeAssert[bool](value); ok {
-		return strconv.FormatBool(v), nil
-	} else if v, ok := reflect.TypeAssert[fmt.Stringer](value); ok {
-		return v.String(), nil
+	if value.CanInterface() {
+		switch v := value.Interface().(type) {
+		case fmt.Stringer:
+			return v.String(), nil
+		}
 	}
 
-	return "", fmt.Errorf("unsupported value type: %s", value.Type())
+	if value.Kind() == reflect.Pointer {
+		if !value.IsNil() {
+			return ReflectValueToString(value.Elem())
+		}
+	} else if value.Kind() == reflect.Interface {
+		return ReflectValueToString(value.Elem())
+	}
+
+	switch value.Kind() {
+	case reflect.String:
+		return value.String(), nil
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(value.Int(), 10), nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return strconv.FormatUint(value.Uint(), 10), nil
+	case reflect.Float32, reflect.Float64:
+		return strconv.FormatFloat(value.Float(), 'f', -1, 64), nil
+	case reflect.Bool:
+		return strconv.FormatBool(value.Bool()), nil
+	}
+
+	return "", fmt.Errorf("unsupported value kind=%s type=%s", value.Kind(), value.Type())
 }
 
 func ReflectListAllBlankStructFields(value reflect.Value) []reflect.StructField {

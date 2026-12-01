@@ -69,45 +69,6 @@ func ApplyTag(tag Tag, value reflect.Value, headers *http.Header) error {
 		return nil
 	}
 
-	if value.Kind() == reflect.Slice {
-		var individualValues []string
-		for i := 0; i < value.Len(); i++ {
-			switch v := value.Index(i).Interface().(type) {
-			case HeaderEncoder:
-				emptyHeaders := http.Header{}
-				err := v.EncodeHeaders(tag.Name, &emptyHeaders)
-				if err != nil {
-					return fmt.Errorf("failed to encode value: %w", err)
-				}
-				if len(emptyHeaders) > 0 {
-					individualValues = append(individualValues, emptyHeaders[tag.Name]...)
-				}
-			default:
-				stringValue, err := reflecthelper.ReflectValueToString(value.Index(i))
-				if err != nil {
-					return fmt.Errorf("failed to convert value to string: %w", err)
-				}
-				individualValues = append(individualValues, stringValue)
-			}
-		}
-
-		if !tag.CommaSeparated {
-			for _, individualValue := range individualValues {
-				headers.Add(tag.Name, individualValue)
-			}
-		} else {
-			if len(individualValues) > 0 || !tag.OmitEmpty {
-				headers.Add(tag.Name, strings.Join(individualValues, ","))
-			}
-		}
-		return nil
-	}
-
-	if value.IsZero() && tag.OmitEmpty {
-		// We have been asked to omit empty values.
-		return nil
-	}
-
 	switch v := value.Interface().(type) {
 	case HeaderEncoder:
 		emptyHeaders := http.Header{}
@@ -122,15 +83,43 @@ func ApplyTag(tag Tag, value reflect.Value, headers *http.Header) error {
 				}
 			}
 		}
+		return nil
 	default:
+		if value.Kind() == reflect.Slice {
+			var individualValues []string
+			for i := 0; i < value.Len(); i++ {
+				stringValue, err := reflecthelper.ReflectValueToString(value.Index(i))
+				if err != nil {
+					return fmt.Errorf("failed to convert value to string: %w", err)
+				}
+				individualValues = append(individualValues, stringValue)
+			}
+
+			if !tag.CommaSeparated {
+				for _, individualValue := range individualValues {
+					headers.Add(tag.Name, individualValue)
+				}
+			} else {
+				if len(individualValues) > 0 || !tag.OmitEmpty {
+					headers.Add(tag.Name, strings.Join(individualValues, ","))
+				}
+			}
+			return nil
+		}
+
+		if value.IsZero() && tag.OmitEmpty {
+			// We have been asked to omit empty values.
+			return nil
+		}
+
 		stringValue, err := reflecthelper.ReflectValueToString(value)
 		if err != nil {
 			return fmt.Errorf("failed to convert value to string: %w", err)
 		}
 		headers.Add(tag.Name, stringValue)
-	}
-	return nil
 
+		return nil
+	}
 }
 
 func parseTagExtras(tagValue string) (map[string]bool, error) {
