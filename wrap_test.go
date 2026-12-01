@@ -1,4 +1,4 @@
-package wrap
+package restapiclient
 
 import (
 	"net/http"
@@ -279,6 +279,23 @@ func TestParseRequestInput(t *testing.T) {
 					},
 				}, requestInput)
 			})
+			t.Run("*String", func(t *testing.T) {
+				input := struct {
+					Body *string `api:"body"`
+				}{
+					Body: new("Hello, world!"),
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte("Hello, world!"),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"text/plain"},
+					},
+				}, requestInput)
+			})
 			t.Run("Bytes", func(t *testing.T) {
 				input := struct {
 					Body []byte `api:"body"`
@@ -296,25 +313,114 @@ func TestParseRequestInput(t *testing.T) {
 					},
 				}, requestInput)
 			})
+			t.Run("*Bytes", func(t *testing.T) {
+				input := struct {
+					Body *[]byte `api:"body"`
+				}{
+					Body: new([]byte("Hello, world!")),
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte("Hello, world!"),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/octet-stream"},
+					},
+				}, requestInput)
+			})
+			t.Run("url.Values", func(t *testing.T) {
+				input := struct {
+					Body url.Values `api:"body"`
+				}{
+					Body: url.Values{"key1": {"value1"}},
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte("key1=value1"),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/x-www-form-urlencoded"},
+					},
+				}, requestInput)
+			})
+			t.Run("*url.Values", func(t *testing.T) {
+				input := struct {
+					Body *url.Values `api:"body"`
+				}{
+					Body: new(url.Values{"key1": {"value1"}}),
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte("key1=value1"),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/x-www-form-urlencoded"},
+					},
+				}, requestInput)
+			})
 		})
 		t.Run("JSON", func(t *testing.T) {
-			input := struct {
-				FirstName string `json:"first_name"`
-				LastName  string `json:"last_name"`
-			}{
-				FirstName: "John",
-				LastName:  "Doe",
-			}
-			requestInput, err := ParseRequestInput(input)
-			require.NoError(t, err)
-			require.Equal(t, RequestInput{
-				Method:      http.MethodPost,
-				Body:        []byte(`{"first_name":"John","last_name":"Doe"}`),
-				QueryParams: url.Values{},
-				Headers: http.Header{
-					"Content-Type": {"application/json"},
-				},
-			}, requestInput)
+			t.Run("Struct", func(t *testing.T) {
+				input := struct {
+					FirstName string `json:"first_name"`
+					LastName  string `json:"last_name"`
+				}{
+					FirstName: "John",
+					LastName:  "Doe",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte(`{"first_name":"John","last_name":"Doe"}`),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/json"},
+					},
+				}, requestInput)
+			})
+			t.Run("RawBytes", func(t *testing.T) {
+				input := struct {
+					_    string   `api:"header:Content-Type:application/json"`
+					Body RawBytes `api:"body"`
+				}{
+					Body: RawBytes([]byte(`{"first_name":"John","last_name":"Doe"}`)),
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte(`{"first_name":"John","last_name":"Doe"}`),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/json"},
+					},
+				}, requestInput)
+			})
+			t.Run("*RawBytes", func(t *testing.T) {
+				input := struct {
+					_    string    `api:"header:Content-Type:application/json"`
+					Body *RawBytes `api:"body"`
+				}{
+					Body: new(RawBytes([]byte(`{"first_name":"John","last_name":"Doe"}`))),
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte(`{"first_name":"John","last_name":"Doe"}`),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/json"},
+					},
+				}, requestInput)
+			})
 		})
 		t.Run("Form", func(t *testing.T) {
 			t.Run("Simple", func(t *testing.T) {
@@ -324,6 +430,48 @@ func TestParseRequestInput(t *testing.T) {
 				}{
 					FirstName: "John",
 					LastName:  "Doe",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte("first_name=John&last_name=Doe"),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/x-www-form-urlencoded"},
+					},
+				}, requestInput)
+			})
+			t.Run("Implied ignore", func(t *testing.T) {
+				input := struct {
+					FirstName  string `form:"first_name"`
+					MiddleName string
+					LastName   string `form:"last_name"`
+				}{
+					FirstName:  "John",
+					MiddleName: "Quincy",
+					LastName:   "Doe",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte("first_name=John&last_name=Doe"),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/x-www-form-urlencoded"},
+					},
+				}, requestInput)
+			})
+			t.Run("Explicit ignore", func(t *testing.T) {
+				input := struct {
+					FirstName  string `form:"first_name"`
+					MiddleName string `form:"-"`
+					LastName   string `form:"last_name"`
+				}{
+					FirstName:  "John",
+					MiddleName: "Quincy",
+					LastName:   "Doe",
 				}
 				requestInput, err := ParseRequestInput(input)
 				require.NoError(t, err)
@@ -356,6 +504,17 @@ func TestParseRequestInput(t *testing.T) {
 						"Content-Type": {"application/x-www-form-urlencoded"},
 					},
 				}, requestInput)
+			})
+			t.Run("Unexpected tag extra", func(t *testing.T) {
+				input := struct {
+					FirstName string `form:"first_name,bogus"`
+					LastName  string `form:"last_name"`
+				}{
+					FirstName: "John",
+					LastName:  "Doe",
+				}
+				_, err := ParseRequestInput(input)
+				require.Error(t, err)
 			})
 		})
 		t.Run("Body tag", func(t *testing.T) {
@@ -390,37 +549,96 @@ func TestParseRequestInput(t *testing.T) {
 		})
 	})
 	t.Run("Full", func(t *testing.T) {
-		input := struct {
-			_             string `api:"httpmethod:POST"`
-			_             string `api:"httppath:/v1/contacts"`
-			Limit         int    `api:"query:limit"`
-			Name          string `api:"query:name"`
-			Authorization string `api:"header:Authorization"`
-			ContentType   string `api:"header:Content-Type"`
-			FirstName     string `json:"first_name"`
-			LastName      string `json:"last_name"`
-		}{
-			Limit:         10,
-			Name:          "John",
-			Authorization: "Bearer 1234567890",
-			ContentType:   "application/json",
-			FirstName:     "John",
-			LastName:      "Doe",
-		}
-		requestInput, err := ParseRequestInput(input)
-		require.NoError(t, err)
-		require.Equal(t, RequestInput{
-			Method: http.MethodPost,
-			Path:   "/v1/contacts",
-			QueryParams: url.Values{
-				"limit": {"10"},
-				"name":  {"John"},
-			},
-			Headers: http.Header{
-				"Authorization": {"Bearer 1234567890"},
-				"Content-Type":  {"application/json"},
-			},
-			Body: []byte(`{"first_name":"John","last_name":"Doe"}`),
-		}, requestInput)
+		t.Run("Direct", func(t *testing.T) {
+			input := struct {
+				_             string `api:"httpmethod:POST"`
+				_             string `api:"httppath:/v1/contacts"`
+				Limit         int    `api:"query:limit"`
+				Name          string `api:"query:name"`
+				Authorization string `api:"header:Authorization"`
+				ContentType   string `api:"header:Content-Type"`
+				FirstName     string `json:"first_name"`
+				LastName      string `json:"last_name"`
+			}{
+				Limit:         10,
+				Name:          "John",
+				Authorization: "Bearer 1234567890",
+				ContentType:   "application/json",
+				FirstName:     "John",
+				LastName:      "Doe",
+			}
+			requestInput, err := ParseRequestInput(input)
+			require.NoError(t, err)
+			require.Equal(t, RequestInput{
+				Method: http.MethodPost,
+				Path:   "/v1/contacts",
+				QueryParams: url.Values{
+					"limit": {"10"},
+					"name":  {"John"},
+				},
+				Headers: http.Header{
+					"Authorization": {"Bearer 1234567890"},
+					"Content-Type":  {"application/json"},
+				},
+				Body: []byte(`{"first_name":"John","last_name":"Doe"}`),
+			}, requestInput)
+		})
+		t.Run("Embedded", func(t *testing.T) {
+			type Meta struct {
+				_ string `api:"httpmethod:POST"`
+				_ string `api:"httppath:/v1/contacts"`
+			}
+			type Query struct {
+				Limit int    `api:"query:limit"`
+				Name  string `api:"query:name"`
+			}
+			type Header struct {
+				Authorization string `api:"header:Authorization"`
+				ContentType   string `api:"header:Content-Type"`
+			}
+			type Body struct {
+				FirstName string `json:"first_name"`
+				LastName  string `json:"last_name"`
+			}
+			type Full struct {
+				Meta
+				Query
+				Header
+				Body
+			}
+			input := struct {
+				Full
+			}{
+				Full: Full{
+					Query: Query{
+						Limit: 10,
+						Name:  "John",
+					},
+					Header: Header{
+						Authorization: "Bearer 1234567890",
+						ContentType:   "application/json",
+					},
+					Body: Body{
+						FirstName: "John",
+						LastName:  "Doe",
+					},
+				},
+			}
+			requestInput, err := ParseRequestInput(input)
+			require.NoError(t, err)
+			require.Equal(t, RequestInput{
+				Method: http.MethodPost,
+				Path:   "/v1/contacts",
+				QueryParams: url.Values{
+					"limit": {"10"},
+					"name":  {"John"},
+				},
+				Headers: http.Header{
+					"Authorization": {"Bearer 1234567890"},
+					"Content-Type":  {"application/json"},
+				},
+				Body: []byte(`{"first_name":"John","last_name":"Doe"}`),
+			}, requestInput)
+		})
 	})
 }

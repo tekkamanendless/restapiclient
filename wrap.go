@@ -1,4 +1,4 @@
-package wrap
+package restapiclient
 
 import (
 	"encoding/json"
@@ -296,42 +296,26 @@ func ParseRequestInput(input any) (RequestInput, error) {
 		for _, structField := range tagFieldsMap["json"] {
 			bodyStructValue.FieldByName(structField.Name).Set(inputValue.FieldByName(structField.Name))
 		}
-		jsonBody, err := json.Marshal(bodyStructValue.Interface())
+		jsonBytes, err := json.Marshal(bodyStructValue.Interface())
 		if err != nil {
 			return requestInput, fmt.Errorf("failed to marshal body: %w", err)
 		}
-		requestInput.Body = jsonBody
-	} else {
-		if bodyInterface != nil {
-			bodyValue := reflect.ValueOf(bodyInterface)
-
-			if requestInput.Method == "" {
-				requestInput.Method = http.MethodPost
-			}
-			if requestInput.Headers.Get("Content-Type") == "" {
-				if v, ok := reflect.TypeAssert[[]byte](bodyValue); ok {
-					requestInput.Headers.Set("Content-Type", "application/octet-stream")
-					requestInput.Body = v
-				} else if v, ok := reflect.TypeAssert[string](bodyValue); ok {
-					requestInput.Headers.Set("Content-Type", "text/plain")
-					requestInput.Body = []byte(v)
-				} else if v, ok := reflect.TypeAssert[fmt.Stringer](bodyValue); ok {
-					requestInput.Headers.Set("Content-Type", "string")
-					requestInput.Body = []byte(v.String())
-				}
-			} else {
-				switch requestInput.Headers.Get("Content-Type") {
-				case "application/json":
-					v, err := json.Marshal(bodyInterface)
-					if err != nil {
-						return requestInput, fmt.Errorf("failed to marshal body: %w", err)
-					}
-					requestInput.Body = v
-				default:
-					return requestInput, fmt.Errorf("unsupported content type: %s", requestInput.Headers.Get("Content-Type"))
-				}
-			}
+		requestInput.Body = jsonBytes
+	} else if bodyInterface != nil {
+		if requestInput.Method == "" {
+			requestInput.Method = http.MethodPost
 		}
+
+		contentType := requestInput.Headers.Get("Content-Type")
+
+		newContentType, newBytes, err := ConvertBodyToBytes(contentType, bodyInterface)
+		if err != nil {
+			return requestInput, fmt.Errorf("failed to convert body to bytes: %w", err)
+		}
+		if contentType == "" && newContentType != "" {
+			requestInput.Headers.Set("Content-Type", newContentType)
+		}
+		requestInput.Body = newBytes
 	}
 
 	if requestInput.Method == "" {
@@ -404,4 +388,154 @@ func parseTagExtras(tagValue string) (map[string]bool, error) {
 	}
 
 	return tagExtrasMap, nil
+}
+
+// ConvertBodyToBytes converts the body interface to bytes, and returns the content type and bytes.
+//
+// If contentType is set, then the content will be encoded according to the content type.
+//
+// If contentType is not set, then the content will be encoded as best we can.
+// This has support for:
+//
+//   - RawBytes
+//   - *RawBytes
+//   - []byte
+//   - *[]byte
+//   - string
+//   - *string
+//   - url.Values
+//   - *url.Values
+//   - fmt.Stringer
+//
+// If the body interface is not one of the supported types, then an error will be returned.
+func ConvertBodyToBytes(contentType string, bodyInterface any) (newContentType string, newBytes []byte, err error) {
+	// Assume that the new content type is the same as the old content type.
+	newContentType = contentType
+
+	// Make the content type clear.  We're going to strip out the encoding part, for example.
+	{
+		parts := strings.SplitN(contentType, ";", 2)
+		contentType = strings.TrimSpace(parts[0])
+
+		if strings.HasPrefix(contentType, "text/") {
+			contentType = "text/plain"
+		}
+	}
+
+	switch contentType {
+	case "application/json":
+		switch v := bodyInterface.(type) {
+		case RawBytes:
+			newBytes = v
+		case *RawBytes:
+			newBytes = *v
+		case []byte:
+			newBytes = v
+		case *[]byte:
+			newBytes = *v
+		case fmt.Stringer:
+			newBytes = []byte(v.String())
+		default:
+			jsonBytes, err := json.Marshal(bodyInterface)
+			if err != nil {
+				return "", nil, fmt.Errorf("failed to marshal body to JSON: %w", err)
+			}
+			newBytes = jsonBytes
+		}
+	case "application/x-www-form-urlencoded":
+		switch v := bodyInterface.(type) {
+		case RawBytes:
+			newBytes = v
+		case *RawBytes:
+			newBytes = *v
+		case []byte:
+			newBytes = v
+		case *[]byte:
+			newBytes = *v
+		case url.Values:
+			newBytes = []byte(v.Encode())
+		case *url.Values:
+			newBytes = []byte(v.Encode())
+		case string:
+			newBytes = []byte(v)
+		case *string:
+			newBytes = []byte(*v)
+		case fmt.Stringer:
+			newBytes = []byte(v.String())
+		default:
+			return "", nil, fmt.Errorf("unsupported input type %T for content type: %s", bodyInterface, contentType)
+		}
+	case "multipart/form-data":
+		switch v := bodyInterface.(type) {
+		case RawBytes:
+			newBytes = v
+		case *RawBytes:
+			newBytes = *v
+		case []byte:
+			newBytes = v
+		case *[]byte:
+			newBytes = *v
+		case string:
+			newBytes = []byte(v)
+		case *string:
+			newBytes = []byte(*v)
+		case fmt.Stringer:
+			newBytes = []byte(v.String())
+		default:
+			return "", nil, fmt.Errorf("unsupported input type %T for content type: %s", bodyInterface, contentType)
+		}
+	case "text/plain":
+		switch v := bodyInterface.(type) {
+		case RawBytes:
+			newBytes = v
+		case *RawBytes:
+			newBytes = *v
+		case []byte:
+			newBytes = v
+		case *[]byte:
+			newBytes = *v
+		case string:
+			newBytes = []byte(v)
+		case *string:
+			newBytes = []byte(*v)
+		case fmt.Stringer:
+			newBytes = []byte(v.String())
+		default:
+			return "", nil, fmt.Errorf("unsupported input type %T for content type: %s", bodyInterface, contentType)
+		}
+	default:
+		switch v := bodyInterface.(type) {
+		case RawBytes:
+			newContentType = "application/octet-stream"
+			newBytes = v
+		case *RawBytes:
+			newContentType = "application/octet-stream"
+			newBytes = *v
+		case []byte:
+			newContentType = "application/octet-stream"
+			newBytes = v
+		case *[]byte:
+			newContentType = "application/octet-stream"
+			newBytes = *v
+		case string:
+			newContentType = "text/plain"
+			newBytes = []byte(v)
+		case *string:
+			newContentType = "text/plain"
+			newBytes = []byte(*v)
+		case url.Values:
+			newContentType = "application/x-www-form-urlencoded"
+			newBytes = []byte(v.Encode())
+		case *url.Values:
+			newContentType = "application/x-www-form-urlencoded"
+			newBytes = []byte(v.Encode())
+		case fmt.Stringer:
+			newContentType = "text/plain"
+			newBytes = []byte(v.String())
+		default:
+			return "", nil, fmt.Errorf("unsupported input type %T for content type: %s", bodyInterface, contentType)
+		}
+	}
+
+	return newContentType, newBytes, nil
 }
