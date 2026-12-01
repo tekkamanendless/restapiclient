@@ -162,36 +162,59 @@ func ParseRequestInput(input any) (RequestInput, error) {
 			}
 
 			if fieldValue.Kind() == reflect.Slice {
-				if isCommaSeparated {
-					var individualValues []string
-					for i := 0; i < fieldValue.Len(); i++ {
+				var individualValues []string
+				for i := 0; i < fieldValue.Len(); i++ {
+					switch v := fieldValue.Index(i).Interface().(type) {
+					case QueryEncoder:
+						emptyParams := url.Values{}
+						err := v.EncodeValues(queryParameterName, &emptyParams)
+						if err != nil {
+							return requestInput, fmt.Errorf("failed to encode value: %w", err)
+						}
+						if len(emptyParams) > 0 {
+							individualValues = append(individualValues, emptyParams[queryParameterName]...)
+						}
+					default:
 						stringValue, err := reflectValueToString(fieldValue.Index(i))
 						if err != nil {
 							return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
 						}
 						individualValues = append(individualValues, stringValue)
 					}
-					if len(individualValues) > 0 || !isOmitEmpty {
-						requestInput.QueryParams.Add(queryParameterName, strings.Join(individualValues, ","))
+				}
+
+				if !isCommaSeparated {
+					for _, individualValue := range individualValues {
+						requestInput.QueryParams.Add(queryParameterName, individualValue)
 					}
 				} else {
-					for i := 0; i < fieldValue.Len(); i++ {
-						stringValue, err := reflectValueToString(fieldValue.Index(i))
-						if err != nil {
-							return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
-						}
-						requestInput.QueryParams.Add(queryParameterName, stringValue)
+					if len(individualValues) > 0 || !isOmitEmpty {
+						requestInput.QueryParams.Add(queryParameterName, strings.Join(individualValues, ","))
 					}
 				}
 			} else {
 				if fieldValue.IsZero() && isOmitEmpty {
 					// We have been asked to omit empty values.
 				} else {
-					stringValue, err := reflectValueToString(fieldValue)
-					if err != nil {
-						return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+					switch v := fieldValue.Interface().(type) {
+					case QueryEncoder:
+						emptyParams := url.Values{}
+						err := v.EncodeValues(queryParameterName, &emptyParams)
+						if err != nil {
+							return requestInput, fmt.Errorf("failed to encode value: %w", err)
+						}
+						if len(emptyParams) > 0 {
+							for _, stringValue := range emptyParams[queryParameterName] {
+								requestInput.QueryParams.Add(queryParameterName, stringValue)
+							}
+						}
+					default:
+						stringValue, err := reflectValueToString(fieldValue)
+						if err != nil {
+							return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+						}
+						requestInput.QueryParams.Add(queryParameterName, stringValue)
 					}
-					requestInput.QueryParams.Add(queryParameterName, stringValue)
 				}
 			}
 		case "header":
