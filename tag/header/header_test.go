@@ -144,6 +144,15 @@ func TestApplyTag(t *testing.T) {
 		success     bool
 	}{
 		{
+			description: "Skipped tag",
+			input: Tag{
+				Name: "-",
+			},
+			value:   reflect.ValueOf("value1"),
+			output:  http.Header{},
+			success: true,
+		},
+		{
 			description: "Fixed value",
 			input: Tag{
 				Name:  "variable1",

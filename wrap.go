@@ -87,7 +87,7 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	for _, structField := range relevantStructFields {
 		fieldValue := inputValue.FieldByName(structField.Name)
 
-		if apiTag := structField.Tag.Get("api"); apiTag != "" {
+		if apiTag := structField.Tag.Get("api"); apiTag != "" && apiTag != "-" {
 			apiTagParts := strings.SplitN(apiTag, ":", 2)
 
 			apiTagName := strings.TrimSpace(apiTagParts[0])
@@ -209,43 +209,16 @@ func ParseRequestInput(input any) (RequestInput, error) {
 		for _, structField := range tagFieldsMap["form"] {
 			fieldValue := inputValue.FieldByName(structField.Name)
 
-			tag := structField.Tag.Get("form")
-			tagParts := strings.SplitN(tag, ",", 2)
-
-			tagName := strings.TrimSpace(tagParts[0])
-			tagExtraMap := map[string]bool{}
-			if len(tagParts) > 1 {
-				var err error
-				tagExtraMap, err = parseTagExtras(tagParts[1])
-				if err != nil {
-					return requestInput, fmt.Errorf("failed to parse tag extras: %w", err)
-				}
-			}
-
-			if tagName == "-" {
-				continue
-			}
-
-			skipField := false
-			for tagExtra := range tagExtraMap {
-				switch tagExtra {
-				case "omitempty":
-					if fieldValue.IsZero() {
-						skipField = true
-					}
-				default:
-					return requestInput, fmt.Errorf("unsupported form tag extra: %s", tagExtra)
-				}
-			}
-			if skipField {
-				continue
-			}
-
-			stringValue, err := reflecthelper.ReflectValueToString(fieldValue)
+			tagString := structField.Tag.Get("form")
+			tag, err := query.ParseTag(tagString)
 			if err != nil {
-				return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+				return requestInput, fmt.Errorf("failed to parse form tag: %w", err)
 			}
-			form.Set(tagName, stringValue)
+
+			err = query.ApplyTag(tag, fieldValue, &form)
+			if err != nil {
+				return requestInput, fmt.Errorf("failed to apply form tag: %w", err)
+			}
 		}
 		requestInput.Body = []byte(form.Encode())
 	} else if len(tagFieldsMap["json"]) > 0 {
@@ -292,25 +265,6 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	}
 
 	return requestInput, nil
-}
-
-func parseTagExtras(tagValue string) (map[string]bool, error) {
-	tagExtrasMap := map[string]bool{}
-
-	tagExtras := strings.Split(tagValue, ",")
-	for i, tagExtra := range tagExtras {
-		tagExtra = strings.TrimSpace(tagExtra)
-		if len(tagExtra) == 0 {
-			return nil, fmt.Errorf("invalid tag syntax: %s", tagValue)
-		}
-		tagExtras[i] = tagExtra
-	}
-
-	for _, tagExtra := range tagExtras {
-		tagExtrasMap[tagExtra] = true
-	}
-
-	return tagExtrasMap, nil
 }
 
 // ConvertBodyToBytes converts the body interface to bytes, and returns the content type and bytes.
