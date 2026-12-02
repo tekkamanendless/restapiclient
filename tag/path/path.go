@@ -1,3 +1,4 @@
+// package path parses the path parameter tags.
 package path
 
 import (

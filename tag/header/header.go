@@ -1,3 +1,4 @@
+// package header parses the header tags.
 package header
 
 import (
@@ -62,6 +63,11 @@ func ParseTag(tagString string) (Tag, error) {
 }
 
 func ApplyTag(tag Tag, value reflect.Value, headers *http.Header) error {
+	// If the tag is meant to be skipped, then ignore it.
+	if tag.Name == "" || tag.Name == "-" {
+		return nil
+	}
+
 	if tag.Value != nil {
 		if *tag.Value != "" || !tag.OmitEmpty {
 			headers.Add(tag.Name, *tag.Value)

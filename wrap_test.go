@@ -120,93 +120,46 @@ func TestParseRequestInput(t *testing.T) {
 		})
 	})
 	t.Run("QueryParams", func(t *testing.T) {
-		t.Run("Simple", func(t *testing.T) {
-			input := struct {
-				Limit int    `api:"query:limit"`
-				Name  string `api:"query:name"`
-			}{
-				Limit: 10,
-				Name:  "John",
-			}
-			requestInput, err := ParseRequestInput(input)
-			require.NoError(t, err)
-			require.Equal(t, RequestInput{
-				Method: http.MethodGet,
-				QueryParams: url.Values{
-					"limit": {"10"},
-					"name":  {"John"},
-				},
-				Headers: http.Header{},
-			}, requestInput)
-		})
-		t.Run("Empty", func(t *testing.T) {
-			input := struct {
-				Limit int    `api:"query:limit"`
-				Name  string `api:"query:name"`
-			}{}
-			requestInput, err := ParseRequestInput(input)
-			require.NoError(t, err)
-			require.Equal(t, RequestInput{
-				Method: http.MethodGet,
-				QueryParams: url.Values{
-					"limit": {"0"},
-					"name":  {""},
-				},
-				Headers: http.Header{},
-			}, requestInput)
-		})
-		t.Run("OmitEmpty", func(t *testing.T) {
-			input := struct {
-				Limit int    `api:"query:limit,omitempty"`
-				Name  string `api:"query:name,omitempty"`
-			}{}
-			requestInput, err := ParseRequestInput(input)
-			require.NoError(t, err)
-			require.Equal(t, RequestInput{
-				Method:      http.MethodGet,
-				QueryParams: url.Values{},
-				Headers:     http.Header{},
-			}, requestInput)
-		})
-		t.Run("Lists", func(t *testing.T) {
+		t.Run("Legacy API format", func(t *testing.T) {
 			t.Run("Simple", func(t *testing.T) {
 				input := struct {
-					MultipleValues []string `api:"query:multiple_values"`
-					SingleValue    []string `api:"query:single_value,comma"`
+					Limit int    `api:"query:limit"`
+					Name  string `api:"query:name"`
 				}{
-					MultipleValues: []string{"value1", "value2"},
-					SingleValue:    []string{"value1", "value2"},
+					Limit: 10,
+					Name:  "John",
 				}
 				requestInput, err := ParseRequestInput(input)
 				require.NoError(t, err)
 				require.Equal(t, RequestInput{
 					Method: http.MethodGet,
 					QueryParams: url.Values{
-						"multiple_values": {"value1", "value2"},
-						"single_value":    {"value1,value2"},
+						"limit": {"10"},
+						"name":  {"John"},
 					},
 					Headers: http.Header{},
 				}, requestInput)
 			})
 			t.Run("Empty", func(t *testing.T) {
 				input := struct {
-					MultipleValues []string `api:"query:multiple_values"`
-					SingleValue    []string `api:"query:single_value,comma"`
+					Limit int    `api:"query:limit"`
+					Name  string `api:"query:name"`
 				}{}
 				requestInput, err := ParseRequestInput(input)
 				require.NoError(t, err)
 				require.Equal(t, RequestInput{
 					Method: http.MethodGet,
 					QueryParams: url.Values{
-						"single_value": {""},
+						"limit": {"0"},
+						"name":  {""},
 					},
 					Headers: http.Header{},
 				}, requestInput)
 			})
 			t.Run("OmitEmpty", func(t *testing.T) {
 				input := struct {
-					MultipleValues []string `api:"query:multiple_values,omitempty"`
-					SingleValue    []string `api:"query:single_value,comma,omitempty"`
+					Limit int    `api:"query:limit,omitempty"`
+					Name  string `api:"query:name,omitempty"`
 				}{}
 				requestInput, err := ParseRequestInput(input)
 				require.NoError(t, err)
@@ -216,110 +169,366 @@ func TestParseRequestInput(t *testing.T) {
 					Headers:     http.Header{},
 				}, requestInput)
 			})
+			t.Run("Lists", func(t *testing.T) {
+				t.Run("Simple", func(t *testing.T) {
+					input := struct {
+						MultipleValues []string `api:"query:multiple_values"`
+						SingleValue    []string `api:"query:single_value,comma"`
+					}{
+						MultipleValues: []string{"value1", "value2"},
+						SingleValue:    []string{"value1", "value2"},
+					}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method: http.MethodGet,
+						QueryParams: url.Values{
+							"multiple_values": {"value1", "value2"},
+							"single_value":    {"value1,value2"},
+						},
+						Headers: http.Header{},
+					}, requestInput)
+				})
+				t.Run("Empty", func(t *testing.T) {
+					input := struct {
+						MultipleValues []string `api:"query:multiple_values"`
+						SingleValue    []string `api:"query:single_value,comma"`
+					}{}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method: http.MethodGet,
+						QueryParams: url.Values{
+							"single_value": {""},
+						},
+						Headers: http.Header{},
+					}, requestInput)
+				})
+				t.Run("OmitEmpty", func(t *testing.T) {
+					input := struct {
+						MultipleValues []string `api:"query:multiple_values,omitempty"`
+						SingleValue    []string `api:"query:single_value,comma,omitempty"`
+					}{}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method:      http.MethodGet,
+						QueryParams: url.Values{},
+						Headers:     http.Header{},
+					}, requestInput)
+				})
+			})
+			t.Run("Custom", func(t *testing.T) {
+				t.Run("JustDate", func(t *testing.T) {
+					input := struct {
+						Date  JustDate   `api:"query:date"`
+						Dates []JustDate `api:"query:dates"`
+					}{
+						Date: JustDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
+						Dates: []JustDate{
+							JustDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
+							JustDate(time.Date(2026, time.January, 2, 12, 30, 0, 0, time.UTC)),
+						},
+					}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method: http.MethodGet,
+						QueryParams: url.Values{
+							"date":  {"2026-01-01"},
+							"dates": {"2026-01-01", "2026-01-02"},
+						},
+						Headers: http.Header{},
+					}, requestInput)
+				})
+				t.Run("SplitDate", func(t *testing.T) {
+					input := struct {
+						Date SplitDate `api:"query:date"`
+					}{
+						Date: SplitDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
+					}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method: http.MethodGet,
+						QueryParams: url.Values{
+							"date-date": {"2026-01-01"},
+							"date-time": {"12:30:00"},
+						},
+						Headers: http.Header{},
+					}, requestInput)
+				})
+			})
 		})
-		t.Run("Custom", func(t *testing.T) {
-			t.Run("JustDate", func(t *testing.T) {
+		t.Run("Modern query format", func(t *testing.T) {
+			t.Run("Simple", func(t *testing.T) {
 				input := struct {
-					Date  JustDate   `api:"query:date"`
-					Dates []JustDate `api:"query:dates"`
+					Limit int    `query:"limit"`
+					Name  string `query:"name"`
 				}{
-					Date: JustDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
-					Dates: []JustDate{
-						JustDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
-						JustDate(time.Date(2026, time.January, 2, 12, 30, 0, 0, time.UTC)),
-					},
+					Limit: 10,
+					Name:  "John",
 				}
 				requestInput, err := ParseRequestInput(input)
 				require.NoError(t, err)
 				require.Equal(t, RequestInput{
 					Method: http.MethodGet,
 					QueryParams: url.Values{
-						"date":  {"2026-01-01"},
-						"dates": {"2026-01-01", "2026-01-02"},
+						"limit": {"10"},
+						"name":  {"John"},
 					},
 					Headers: http.Header{},
 				}, requestInput)
 			})
-			t.Run("SplitDate", func(t *testing.T) {
+			t.Run("Empty", func(t *testing.T) {
 				input := struct {
-					Date SplitDate `api:"query:date"`
-				}{
-					Date: SplitDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
-				}
+					Limit int    `query:"limit"`
+					Name  string `query:"name"`
+				}{}
 				requestInput, err := ParseRequestInput(input)
 				require.NoError(t, err)
 				require.Equal(t, RequestInput{
 					Method: http.MethodGet,
 					QueryParams: url.Values{
-						"date-date": {"2026-01-01"},
-						"date-time": {"12:30:00"},
+						"limit": {"0"},
+						"name":  {""},
 					},
 					Headers: http.Header{},
 				}, requestInput)
+			})
+			t.Run("OmitEmpty", func(t *testing.T) {
+				input := struct {
+					Limit int    `query:"limit,omitempty"`
+					Name  string `query:"name,omitempty"`
+				}{}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodGet,
+					QueryParams: url.Values{},
+					Headers:     http.Header{},
+				}, requestInput)
+			})
+			t.Run("Lists", func(t *testing.T) {
+				t.Run("Simple", func(t *testing.T) {
+					input := struct {
+						MultipleValues []string `query:"multiple_values"`
+						SingleValue    []string `query:"single_value,comma"`
+					}{
+						MultipleValues: []string{"value1", "value2"},
+						SingleValue:    []string{"value1", "value2"},
+					}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method: http.MethodGet,
+						QueryParams: url.Values{
+							"multiple_values": {"value1", "value2"},
+							"single_value":    {"value1,value2"},
+						},
+						Headers: http.Header{},
+					}, requestInput)
+				})
+				t.Run("Empty", func(t *testing.T) {
+					input := struct {
+						MultipleValues []string `query:"multiple_values"`
+						SingleValue    []string `query:"single_value,comma"`
+					}{}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method: http.MethodGet,
+						QueryParams: url.Values{
+							"single_value": {""},
+						},
+						Headers: http.Header{},
+					}, requestInput)
+				})
+				t.Run("OmitEmpty", func(t *testing.T) {
+					input := struct {
+						MultipleValues []string `query:"multiple_values,omitempty"`
+						SingleValue    []string `query:"single_value,comma,omitempty"`
+					}{}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method:      http.MethodGet,
+						QueryParams: url.Values{},
+						Headers:     http.Header{},
+					}, requestInput)
+				})
+			})
+			t.Run("Custom", func(t *testing.T) {
+				t.Run("JustDate", func(t *testing.T) {
+					input := struct {
+						Date  JustDate   `query:"date"`
+						Dates []JustDate `query:"dates"`
+					}{
+						Date: JustDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
+						Dates: []JustDate{
+							JustDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
+							JustDate(time.Date(2026, time.January, 2, 12, 30, 0, 0, time.UTC)),
+						},
+					}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method: http.MethodGet,
+						QueryParams: url.Values{
+							"date":  {"2026-01-01"},
+							"dates": {"2026-01-01", "2026-01-02"},
+						},
+						Headers: http.Header{},
+					}, requestInput)
+				})
+				t.Run("SplitDate", func(t *testing.T) {
+					input := struct {
+						Date SplitDate `query:"date"`
+					}{
+						Date: SplitDate(time.Date(2026, time.January, 1, 12, 30, 0, 0, time.UTC)),
+					}
+					requestInput, err := ParseRequestInput(input)
+					require.NoError(t, err)
+					require.Equal(t, RequestInput{
+						Method: http.MethodGet,
+						QueryParams: url.Values{
+							"date-date": {"2026-01-01"},
+							"date-time": {"12:30:00"},
+						},
+						Headers: http.Header{},
+					}, requestInput)
+				})
 			})
 		})
 	})
 	t.Run("Headers", func(t *testing.T) {
-		t.Run("Simple", func(t *testing.T) {
-			input := struct {
-				Authorization string `api:"header:Authorization"`
-				ContentType   string `api:"header:Content-Type"`
-			}{
-				Authorization: "Bearer 1234567890",
-				ContentType:   "application/json",
-			}
-			requestInput, err := ParseRequestInput(input)
-			require.NoError(t, err)
-			require.Equal(t, RequestInput{
-				Method:      http.MethodGet,
-				QueryParams: url.Values{},
-				Headers: http.Header{
-					"Authorization": {"Bearer 1234567890"},
-					"Content-Type":  {"application/json"},
-				},
-			}, requestInput)
+		t.Run("Legacy API format", func(t *testing.T) {
+			t.Run("Simple", func(t *testing.T) {
+				input := struct {
+					Authorization string `api:"header:Authorization"`
+					ContentType   string `api:"header:Content-Type"`
+				}{
+					Authorization: "Bearer 1234567890",
+					ContentType:   "application/json",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodGet,
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Authorization": {"Bearer 1234567890"},
+						"Content-Type":  {"application/json"},
+					},
+				}, requestInput)
+			})
+			t.Run("Mulitple", func(t *testing.T) {
+				input := struct {
+					Authorization string `api:"header:Authorization"`
+					ContentType   string `api:"header:Content-Type"`
+					ContentType2  string `api:"header:Content-Type"`
+					_             string `api:"header:Content-Type:application/xml"`
+				}{
+					Authorization: "Bearer 1234567890",
+					ContentType:   "application/json",
+					ContentType2:  "text/plain",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodGet,
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Authorization": {"Bearer 1234567890"},
+						"Content-Type":  {"application/xml", "application/json", "text/plain"}, // Blank fields are processed first.
+					},
+				}, requestInput)
+			})
+			t.Run("Duplicate", func(t *testing.T) {
+				input := struct {
+					Authorization string `api:"header:Authorization"`
+					ContentType   string `api:"header:Content-Type"`
+					ContentType2  string `api:"header:Content-Type"`
+				}{
+					Authorization: "Bearer 1234567890",
+					ContentType:   "application/json",
+					ContentType2:  "application/json",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodGet,
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Authorization": {"Bearer 1234567890"},
+						"Content-Type":  {"application/json"},
+					},
+				}, requestInput)
+			})
 		})
-		t.Run("Mulitple", func(t *testing.T) {
-			input := struct {
-				Authorization string `api:"header:Authorization"`
-				ContentType   string `api:"header:Content-Type"`
-				ContentType2  string `api:"header:Content-Type"`
-			}{
-				Authorization: "Bearer 1234567890",
-				ContentType:   "application/json",
-				ContentType2:  "text/plain",
-			}
-			requestInput, err := ParseRequestInput(input)
-			require.NoError(t, err)
-			require.Equal(t, RequestInput{
-				Method:      http.MethodGet,
-				QueryParams: url.Values{},
-				Headers: http.Header{
-					"Authorization": {"Bearer 1234567890"},
-					"Content-Type":  {"application/json", "text/plain"},
-				},
-			}, requestInput)
-		})
-		t.Run("Duplicate", func(t *testing.T) {
-			input := struct {
-				Authorization string `api:"header:Authorization"`
-				ContentType   string `api:"header:Content-Type"`
-				ContentType2  string `api:"header:Content-Type"`
-			}{
-				Authorization: "Bearer 1234567890",
-				ContentType:   "application/json",
-				ContentType2:  "application/json",
-			}
-			requestInput, err := ParseRequestInput(input)
-			require.NoError(t, err)
-			require.Equal(t, RequestInput{
-				Method:      http.MethodGet,
-				QueryParams: url.Values{},
-				Headers: http.Header{
-					"Authorization": {"Bearer 1234567890"},
-					"Content-Type":  {"application/json"},
-				},
-			}, requestInput)
+		t.Run("Modern header format", func(t *testing.T) {
+			t.Run("Simple", func(t *testing.T) {
+				input := struct {
+					Authorization string `header:"Authorization"`
+					ContentType   string `header:"Content-Type"`
+				}{
+					Authorization: "Bearer 1234567890",
+					ContentType:   "application/json",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodGet,
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Authorization": {"Bearer 1234567890"},
+						"Content-Type":  {"application/json"},
+					},
+				}, requestInput)
+			})
+			t.Run("Mulitple", func(t *testing.T) {
+				input := struct {
+					Authorization string `header:"Authorization"`
+					ContentType   string `header:"Content-Type"`
+					ContentType2  string `header:"Content-Type"`
+					_             string `header:"Content-Type:application/xml"`
+				}{
+					Authorization: "Bearer 1234567890",
+					ContentType:   "application/json",
+					ContentType2:  "text/plain",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodGet,
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Authorization": {"Bearer 1234567890"},
+						"Content-Type":  {"application/xml", "application/json", "text/plain"}, // Blank fields are processed first.
+					},
+				}, requestInput)
+			})
+			t.Run("Duplicate", func(t *testing.T) {
+				input := struct {
+					Authorization string `header:"Authorization"`
+					ContentType   string `header:"Content-Type"`
+					ContentType2  string `header:"Content-Type"`
+				}{
+					Authorization: "Bearer 1234567890",
+					ContentType:   "application/json",
+					ContentType2:  "application/json",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodGet,
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Authorization": {"Bearer 1234567890"},
+						"Content-Type":  {"application/json"},
+					},
+				}, requestInput)
+			})
 		})
 	})
 	t.Run("Body", func(t *testing.T) {
