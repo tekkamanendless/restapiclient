@@ -69,7 +69,7 @@ func ExampleClient_doFullRestAPI() {
 	type EuroInput struct {
 		_    string `api:"httppath:/currency-api@{date}/v1/currencies/eur.json"`
 		_    string `api:"httpmethod:GET"`
-		Date string `api:"path:date"`
+		Date string `path:"date"`
 	}
 	type EuroOutput struct {
 		Date string             `json:"date"`
