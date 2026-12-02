@@ -164,6 +164,8 @@ func ParseRequestInput(input any) (RequestInput, error) {
 				}
 			case "body":
 				bodyInterface = fieldValue.Interface()
+			default:
+				return requestInput, fmt.Errorf("unsupported api tag: %s", apiTagName)
 			}
 		} else {
 			for _, tagName := range supportedBodyTags {
