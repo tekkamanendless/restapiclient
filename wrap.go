@@ -69,7 +69,7 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	supportedBodyTags := []string{"form", "json"}
 
 	inputValue := reflect.ValueOf(input)
-	for inputValue.Kind() == reflect.Ptr {
+	for inputValue.Kind() == reflect.Pointer {
 		inputValue = inputValue.Elem()
 	}
 	if inputValue.Kind() != reflect.Struct {
