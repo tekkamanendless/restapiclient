@@ -1,6 +1,7 @@
 package restapiclient
 
 import (
+	"encoding/xml"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +12,106 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tekkamanendless/restapiclient/tag/query"
 )
+
+func TestGetCanonicalContentType(t *testing.T) {
+	rows := []struct {
+		description string
+		input       string
+		output      string
+	}{
+		{
+			description: "empty",
+			input:       "",
+			output:      "",
+		},
+		{
+			description: "unhandled",
+			input:       "custom/x-custom",
+			output:      "custom/x-custom",
+		},
+		{
+			description: "unhandled with encoding",
+			input:       "custom/x-custom; charset=utf-8",
+			output:      "custom/x-custom",
+		},
+		{
+			description: "text/plain",
+			input:       "text/plain",
+			output:      "text/plain",
+		},
+		{
+			description: "text/custom",
+			input:       "text/custom",
+			output:      "text/plain",
+		},
+		{
+			description: "text/xml",
+			input:       "text/xml",
+			output:      "application/xml",
+		},
+		{
+			description: "application/xml",
+			input:       "application/xml",
+			output:      "application/xml",
+		},
+		{
+			description: "application/xhtml+xml",
+			input:       "application/xhtml+xml",
+			output:      "application/xml",
+		},
+		{
+			description: "application/rss+xml",
+			input:       "application/rss+xml",
+			output:      "application/xml",
+		},
+		{
+			description: "application/atom+xml",
+			input:       "application/atom+xml",
+			output:      "application/xml",
+		},
+		{
+			description: "application/soap+xml",
+			input:       "application/soap+xml",
+			output:      "application/xml",
+		},
+		{
+			description: "application/json+xml",
+			input:       "application/json+xml",
+			output:      "application/xml",
+		},
+		{
+			description: "text/json",
+			input:       "text/json",
+			output:      "application/json",
+		},
+		{
+			description: "application/json",
+			input:       "application/json",
+			output:      "application/json",
+		},
+		{
+			description: "application/json; charset=utf-8",
+			input:       "application/json; charset=utf-8",
+			output:      "application/json",
+		},
+		{
+			description: "application/xml+json",
+			input:       "application/xml+json",
+			output:      "application/json",
+		},
+		{
+			description: "application/manifest+json",
+			input:       "application/manifest+json",
+			output:      "application/json",
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.description, func(t *testing.T) {
+			output := getCanonicalContentType(row.input)
+			assert.Equal(t, row.output, output)
+		})
+	}
+}
 
 type JustDate time.Time
 
@@ -689,6 +790,64 @@ func TestParseRequestInput(t *testing.T) {
 					QueryParams: url.Values{},
 					Headers: http.Header{
 						"Content-Type": {"application/json"},
+					},
+				}, requestInput)
+			})
+		})
+		t.Run("XML", func(t *testing.T) {
+			t.Run("Struct", func(t *testing.T) {
+				input := struct {
+					XMLName   xml.Name `xml:"root"`
+					FirstName string   `xml:"first_name"`
+					LastName  string   `xml:"last_name"`
+				}{
+					FirstName: "John",
+					LastName:  "Doe",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte(`<root><first_name>John</first_name><last_name>Doe</last_name></root>`),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/xml"},
+					},
+				}, requestInput)
+			})
+			t.Run("RawBytes", func(t *testing.T) {
+				input := struct {
+					_    string   `api:"header:Content-Type:application/xml"`
+					Body RawBytes `api:"body"`
+				}{
+					Body: RawBytes([]byte(`<root><first_name>John</first_name><last_name>Doe</last_name></root>`)),
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte(`<root><first_name>John</first_name><last_name>Doe</last_name></root>`),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/xml"},
+					},
+				}, requestInput)
+			})
+			t.Run("*RawBytes", func(t *testing.T) {
+				input := struct {
+					_    string    `api:"header:Content-Type:application/xml"`
+					Body *RawBytes `api:"body"`
+				}{
+					Body: new(RawBytes([]byte(`<root><first_name>John</first_name><last_name>Doe</last_name></root>`))),
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte(`<root><first_name>John</first_name><last_name>Doe</last_name></root>`),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/xml"},
 					},
 				}, requestInput)
 			})

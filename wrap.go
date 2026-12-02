@@ -2,6 +2,7 @@ package restapiclient
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -66,7 +67,7 @@ func ParseRequestInput(input any) (RequestInput, error) {
 		Headers:     http.Header{},
 		Body:        nil,
 	}
-	supportedBodyTags := []string{"form", "json"}
+	supportedBodyTags := []string{"form", "json", "xml"}
 
 	inputValue := reflect.ValueOf(input)
 	for inputValue.Kind() == reflect.Pointer {
@@ -196,6 +197,9 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	// Remove duplicate headers.
 	requestInput.Headers = removeDuplicateHeaders(requestInput.Headers)
 
+	// TODO: Consider some kind of logic to choose the body encoding based on the headers
+	// TODO: if both `json` and `xml` tags are present.
+
 	// Second pass: apply any logic.
 	if len(tagFieldsMap["form"]) > 0 {
 		if requestInput.Method == "" {
@@ -237,9 +241,28 @@ func ParseRequestInput(input any) (RequestInput, error) {
 		}
 		jsonBytes, err := json.Marshal(bodyStructValue.Interface())
 		if err != nil {
-			return requestInput, fmt.Errorf("failed to marshal body: %w", err)
+			return requestInput, fmt.Errorf("failed to marshal JSON body: %w", err)
 		}
 		requestInput.Body = jsonBytes
+	} else if len(tagFieldsMap["xml"]) > 0 {
+		if requestInput.Method == "" {
+			requestInput.Method = http.MethodPost
+		}
+		if requestInput.Headers.Get("Content-Type") == "" {
+			requestInput.Headers.Set("Content-Type", "application/xml")
+		}
+
+		// Build a struct with the fields from the "xml" tagged fields.
+		bodyStructType := reflect.StructOf(tagFieldsMap["xml"])
+		bodyStructValue := reflect.New(bodyStructType).Elem()
+		for _, structField := range tagFieldsMap["xml"] {
+			bodyStructValue.FieldByName(structField.Name).Set(inputValue.FieldByName(structField.Name))
+		}
+		xmlBytes, err := xml.Marshal(bodyStructValue.Interface())
+		if err != nil {
+			return requestInput, fmt.Errorf("failed to marshal XML body: %w", err)
+		}
+		requestInput.Body = xmlBytes
 	} else if bodyInterface != nil {
 		if requestInput.Method == "" {
 			requestInput.Method = http.MethodPost
@@ -267,6 +290,35 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	return requestInput, nil
 }
 
+// getCanonicalContentType returns the canonical content type for the given content type.
+//
+// This is for our internal use only and does not use any kind of standards.
+//
+// This strips any encoding or parameters from the content type and returns one of the following:
+//
+//   - application/json
+//   - application/xml
+//   - text/plain
+//   - (the original content type)
+func getCanonicalContentType(contentType string) string {
+	// Strip out any encoding or parameters.
+	parts := strings.SplitN(contentType, ";", 2)
+	contentType = strings.TrimSpace(parts[0])
+
+	if strings.HasPrefix(contentType, "text/json") {
+		return "application/json"
+	} else if strings.HasPrefix(contentType, "text/xml") {
+		return "application/xml"
+	} else if strings.HasSuffix(contentType, "+json") {
+		return "application/json"
+	} else if strings.HasSuffix(contentType, "+xml") {
+		return "application/xml"
+	} else if strings.HasPrefix(contentType, "text/") {
+		return "text/plain"
+	}
+	return contentType
+}
+
 // ConvertBodyToBytes converts the body interface to bytes, and returns the content type and bytes.
 //
 // If contentType is set, then the content will be encoded according to the content type.
@@ -290,14 +342,9 @@ func ConvertBodyToBytes(contentType string, bodyInterface any) (newContentType s
 	newContentType = contentType
 
 	// Make the content type clear.  We're going to strip out the encoding part, for example.
-	{
-		parts := strings.SplitN(contentType, ";", 2)
-		contentType = strings.TrimSpace(parts[0])
-
-		if strings.HasPrefix(contentType, "text/") {
-			contentType = "text/plain"
-		}
-	}
+	// We will NOT be actually setting this content type anywhere, so it's just for us to work with
+	// in this function.
+	contentType = getCanonicalContentType(contentType)
 
 	switch contentType {
 	case "application/json":
@@ -315,9 +362,28 @@ func ConvertBodyToBytes(contentType string, bodyInterface any) (newContentType s
 		default:
 			jsonBytes, err := json.Marshal(bodyInterface)
 			if err != nil {
-				return "", nil, fmt.Errorf("failed to marshal body to JSON: %w", err)
+				return "", nil, fmt.Errorf("failed to marshal JSON body: %w", err)
 			}
 			newBytes = jsonBytes
+		}
+	case "application/xml":
+		switch v := bodyInterface.(type) {
+		case RawBytes:
+			newBytes = v
+		case *RawBytes:
+			newBytes = *v
+		case []byte:
+			newBytes = v
+		case *[]byte:
+			newBytes = *v
+		case fmt.Stringer:
+			newBytes = []byte(v.String())
+		default:
+			xmlBytes, err := xml.Marshal(bodyInterface)
+			if err != nil {
+				return "", nil, fmt.Errorf("failed to marshal XML body: %w", err)
+			}
+			newBytes = xmlBytes
 		}
 	case "application/x-www-form-urlencoded":
 		switch v := bodyInterface.(type) {

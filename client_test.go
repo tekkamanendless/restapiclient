@@ -3,14 +3,17 @@ package restapiclient
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +34,106 @@ func (e *ErrorResponse) Error() string {
 	return fmt.Sprintf("Error %d: %s", e.Code, e.Message)
 }
 
+type XMLWrappedHeader http.Header
+
+func (h XMLWrappedHeader) Get(name string) string {
+	return http.Header(h).Get(name)
+}
+
+func (h XMLWrappedHeader) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	type HeaderEntry struct {
+		Name  string `xml:"name,attr"`
+		Value string `xml:",chardata"`
+	}
+	type Header struct {
+		Entries []HeaderEntry `xml:"entry"`
+	}
+
+	var top Header
+	names := slices.Collect(maps.Keys(http.Header(h)))
+	for _, name := range names {
+		values := h[name]
+		for _, value := range values {
+			top.Entries = append(top.Entries, HeaderEntry{Name: name, Value: value})
+		}
+	}
+	if len(top.Entries) > 0 {
+		e.EncodeElement(top, start)
+	}
+	return nil
+}
+func (h *XMLWrappedHeader) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	type HeaderEntry struct {
+		Name  string `xml:"name,attr"`
+		Value string `xml:",chardata"`
+	}
+	type Header struct {
+		Entries []HeaderEntry `xml:"entry"`
+	}
+
+	var top Header
+	if err := d.DecodeElement(&top, &start); err != nil {
+		return err
+	}
+	if len(top.Entries) > 0 {
+		*h = make(XMLWrappedHeader)
+	}
+	for _, entry := range top.Entries {
+		(*h)[entry.Name] = append((*h)[entry.Name], entry.Value)
+	}
+	return nil
+}
+
+type XMLWrappedValues url.Values
+
+func (h XMLWrappedValues) Get(name string) string {
+	return url.Values(h).Get(name)
+}
+
+func (h XMLWrappedValues) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	type ValuesEntry struct {
+		Name  string `xml:"name,attr"`
+		Value string `xml:",chardata"`
+	}
+	type Top struct {
+		Entries []ValuesEntry `xml:"entry"`
+	}
+
+	var top Top
+	names := slices.Collect(maps.Keys(url.Values(h)))
+	for _, name := range names {
+		values := h[name]
+		for _, value := range values {
+			top.Entries = append(top.Entries, ValuesEntry{Name: name, Value: value})
+		}
+	}
+	if len(top.Entries) > 0 {
+		e.EncodeElement(top, start)
+	}
+	return nil
+}
+func (h *XMLWrappedValues) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	type ValuesEntry struct {
+		Name  string `xml:"name,attr"`
+		Value string `xml:",chardata"`
+	}
+	type Top struct {
+		Entries []ValuesEntry `xml:"entry"`
+	}
+
+	var top Top
+	if err := d.DecodeElement(&top, &start); err != nil {
+		return err
+	}
+	if len(top.Entries) > 0 {
+		*h = make(XMLWrappedValues)
+	}
+	for _, entry := range top.Entries {
+		(*h)[entry.Name] = append((*h)[entry.Name], entry.Value)
+	}
+	return nil
+}
+
 func TestClient(t *testing.T) {
 	ctx := context.Background()
 
@@ -38,7 +141,7 @@ func TestClient(t *testing.T) {
 
 	testUsername := "testuser"
 	testPassword := "testpassword"
-	type TestStruct struct {
+	type TestJSONStruct struct {
 		Header http.Header `json:"header"`
 		Method string      `json:"method"`
 		Path   string      `json:"path"`
@@ -46,13 +149,13 @@ func TestClient(t *testing.T) {
 		Body   []byte      `json:"body"`
 		Code   int         `json:"code"`
 	}
-	writeResponse := func(code int, w http.ResponseWriter, r *http.Request) {
+	writeJSONResponse := func(code int, w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			body = nil
 		}
 
-		testStruct := TestStruct{
+		testStruct := TestJSONStruct{
 			Header: r.Header,
 			Method: r.Method,
 			Path:   r.URL.Path,
@@ -63,6 +166,35 @@ func TestClient(t *testing.T) {
 		content, err := json.Marshal(testStruct)
 		require.NoError(t, err)
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		w.Write(content)
+	}
+	type TestXMLStruct struct {
+		XMLName xml.Name         `xml:"test"`
+		Header  XMLWrappedHeader `xml:"header"`
+		Method  string           `xml:"method"`
+		Path    string           `xml:"path"`
+		Query   XMLWrappedValues `xml:"query"`
+		Body    []byte           `xml:"body"`
+		Code    int              `xml:"code"`
+	}
+	writeXMLResponse := func(code int, w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			body = nil
+		}
+
+		testStruct := TestXMLStruct{
+			Header: XMLWrappedHeader(r.Header),
+			Method: r.Method,
+			Path:   r.URL.Path,
+			Query:  XMLWrappedValues(r.URL.Query()),
+			Body:   body,
+			Code:   code,
+		}
+		content, err := xml.Marshal(testStruct)
+		require.NoError(t, err)
+		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(code)
 		w.Write(content)
 	}
@@ -83,7 +215,16 @@ func TestClient(t *testing.T) {
 		case "/public/json":
 			switch r.Method {
 			case http.MethodDelete, http.MethodGet, http.MethodPatch, http.MethodPost, http.MethodPut:
-				writeResponse(http.StatusOK, w, r)
+				writeJSONResponse(http.StatusOK, w, r)
+				return
+			}
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			w.Write([]byte("Method Not Allowed"))
+			return
+		case "/public/xml":
+			switch r.Method {
+			case http.MethodDelete, http.MethodGet, http.MethodPatch, http.MethodPost, http.MethodPut:
+				writeXMLResponse(http.StatusOK, w, r)
 				return
 			}
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -121,26 +262,55 @@ func TestClient(t *testing.T) {
 					return
 				}
 
-				output := struct {
-					Key1 string `json:"key1"`
-					Key2 int    `json:"key2"`
-				}{}
-				err = json.Unmarshal(body, &output)
-				if err != nil {
+				switch r.Header.Get("Content-Type") {
+				case "application/json":
+					output := struct {
+						Key1 string `json:"key1"`
+						Key2 int    `json:"key2"`
+					}{}
+					err = json.Unmarshal(body, &output)
+					if err != nil {
+						w.WriteHeader(http.StatusBadRequest)
+						w.Write([]byte("Bad Request"))
+						return
+					}
+
+					if output.Key1 == "value1" && output.Key2 == 1234 {
+						w.WriteHeader(http.StatusOK)
+						w.Write([]byte(`OK`))
+						return
+					}
+
+					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusBadRequest)
-					w.Write([]byte("Bad Request"))
-					return
-				}
+					w.Write([]byte(`{"code":99,"message":"Invalid values for key1 and key2."}`))
+				case "application/xml":
+					output := struct {
+						XMLName xml.Name `xml:"root"`
+						Key1    string   `xml:"key1"`
+						Key2    int      `xml:"key2"`
+					}{}
+					err = xml.Unmarshal(body, &output)
+					if err != nil {
+						w.WriteHeader(http.StatusBadRequest)
+						w.Write([]byte("Bad Request"))
+						return
+					}
 
-				if output.Key1 == "value1" && output.Key2 == 1234 {
-					w.WriteHeader(http.StatusOK)
-					w.Write([]byte(`OK`))
-					return
-				}
+					if output.Key1 == "value1" && output.Key2 == 1234 {
+						w.WriteHeader(http.StatusOK)
+						w.Write([]byte(`OK`))
+						return
+					}
 
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusBadRequest)
-				w.Write([]byte(`{"code":99,"message":"Invalid values for key1 and key2."}`))
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					w.Write([]byte(`{"code":99,"message":"Invalid values for key1 and key2."}`))
+				default:
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					w.Write([]byte(`{"code":99,"message":"Invalid content type."}`))
+				}
 				return
 			}
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -201,17 +371,17 @@ func TestClient(t *testing.T) {
 		case "/private/json":
 			username, password, ok := r.BasicAuth()
 			if !ok {
-				writeResponse(http.StatusUnauthorized, w, r)
+				writeJSONResponse(http.StatusUnauthorized, w, r)
 				return
 			}
 			if username != testUsername || password != testPassword {
-				writeResponse(http.StatusUnauthorized, w, r)
+				writeJSONResponse(http.StatusUnauthorized, w, r)
 				return
 			}
 
 			switch r.Method {
 			case http.MethodDelete, http.MethodGet, http.MethodPatch, http.MethodPost, http.MethodPut:
-				writeResponse(http.StatusOK, w, r)
+				writeJSONResponse(http.StatusOK, w, r)
 				return
 			}
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -389,13 +559,13 @@ func TestClient(t *testing.T) {
 					require.True(t, strings.HasPrefix(string(output), "{"))
 				})
 				t.Run("Bad output type", func(t *testing.T) {
-					var output string
+					var output func()
 					err := client.Do(ctx, http.MethodGet, "/public/json", nil, &output)
 					require.ErrorIs(t, err, ErrClient)
 					require.ErrorIs(t, err, ErrClientInvalidOutput)
 				})
 				t.Run("Good output type", func(t *testing.T) {
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodGet, "/public/json", nil, &output)
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -403,7 +573,7 @@ func TestClient(t *testing.T) {
 					require.Equal(t, http.StatusOK, output.Code)
 				})
 				t.Run("With header", func(t *testing.T) {
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodGet, "/public/json", nil, &output, OptionHeader("X-Test-Header", "TestValue"))
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -412,7 +582,7 @@ func TestClient(t *testing.T) {
 					require.Equal(t, "TestValue", output.Header.Get("X-Test-Header"))
 				})
 				t.Run("With raw query", func(t *testing.T) {
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodGet, "/public/json?param1=value1", nil, &output)
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -421,7 +591,7 @@ func TestClient(t *testing.T) {
 					require.Equal(t, "value1", output.Query.Get("param1"))
 				})
 				t.Run("With query", func(t *testing.T) {
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodGet, "/public/json", nil, &output, OptionQuery("param1", "value1"))
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -430,7 +600,7 @@ func TestClient(t *testing.T) {
 					require.Equal(t, "value1", output.Query.Get("param1"))
 				})
 				t.Run("With raw query and option query", func(t *testing.T) {
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodGet, "/public/json?param1=value1", nil, &output, OptionQuery("param2", "value2"))
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -441,7 +611,7 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post implied JSON", func(t *testing.T) {
 					input := "test"
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output)
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -451,7 +621,7 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post raw JSON", func(t *testing.T) {
 					input := RawBytes(`{"key1":"value1"}`)
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output)
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -461,7 +631,7 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post raw JSON pointer", func(t *testing.T) {
 					input := RawBytes(`{"key1":"value1"}`)
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", &input, &output)
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -471,7 +641,7 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post actual JSON", func(t *testing.T) {
 					input := map[string]string{"key1": "value1"}
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output)
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -481,14 +651,14 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post bad JSON", func(t *testing.T) {
 					input := map[string]any{"key1": func() {}}
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output)
 					require.ErrorIs(t, err, ErrClient)
 					require.ErrorIs(t, err, ErrClientInvalidInput)
 				})
 				t.Run("Post basic form data", func(t *testing.T) {
 					input := "key1=value1"
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "application/x-www-form-urlencoded"))
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -498,7 +668,7 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post multipart form data", func(t *testing.T) {
 					input := "key1=value1"
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW"))
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -508,7 +678,7 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post plain text", func(t *testing.T) {
 					input := "key1=value1"
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "text/plain"))
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -518,7 +688,7 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post any text", func(t *testing.T) {
 					input := "key1=value1"
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "text/whatever-who-cares"))
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -528,7 +698,7 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post any text as bytes", func(t *testing.T) {
 					input := []byte("key1=value1")
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "text/whatever-who-cares"))
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -538,7 +708,7 @@ func TestClient(t *testing.T) {
 				})
 				t.Run("Post bad content type but simple input", func(t *testing.T) {
 					input := []byte("key1=value1")
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "custom/whatever-who-cares"))
 					require.NoError(t, err)
 					require.Equal(t, "/public/json", output.Path)
@@ -550,7 +720,7 @@ func TestClient(t *testing.T) {
 					input := map[string]any{
 						"key1": "value1",
 					}
-					var output TestStruct
+					var output TestJSONStruct
 					err := client.Do(ctx, http.MethodPost, "/public/json", input, &output, OptionHeader("Content-Type", "custom/whatever-who-cares"))
 					require.ErrorIs(t, err, ErrClient)
 					require.ErrorIs(t, err, ErrClientInvalidInput)
@@ -596,6 +766,249 @@ func TestClient(t *testing.T) {
 								_    string      `api:"httppath:/public/post"`
 								_    string      `api:"httpmethod:POST"`
 								_    string      `api:"header:Content-Type:application/json"`
+								Body BodyPayload `api:"body"`
+							}{
+								Body: BodyPayload{
+									Key1: "value1",
+									Key2: 1234,
+								},
+							}
+							var output RawBytes
+							err := client.DoFull(ctx, input, &output)
+							require.NoError(t, err)
+							require.Equal(t, `OK`, string(output))
+						})
+					})
+				})
+			})
+			t.Run("XML", func(t *testing.T) {
+				t.Run("No output", func(t *testing.T) {
+					err := client.Do(ctx, http.MethodGet, "/public/xml", nil, nil)
+					require.NoError(t, err)
+				})
+				t.Run("Bad raw output", func(t *testing.T) {
+					var output RawBytes
+					err := client.Do(ctx, http.MethodGet, "/public/xml", nil, output)
+					require.ErrorIs(t, err, ErrClient)
+					require.ErrorIs(t, err, ErrClientInvalidOutput)
+				})
+				t.Run("Good raw output", func(t *testing.T) {
+					var output RawBytes
+					err := client.Do(ctx, http.MethodGet, "/public/xml", nil, &output)
+					require.NoError(t, err)
+					require.True(t, strings.HasPrefix(string(output), "<"))
+				})
+				t.Run("Bad output type", func(t *testing.T) {
+					var output func()
+					err := client.Do(ctx, http.MethodGet, "/public/xml", nil, &output)
+					require.ErrorIs(t, err, ErrClient)
+					require.ErrorIs(t, err, ErrClientInvalidOutput)
+				})
+				t.Run("Good output type", func(t *testing.T) {
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodGet, "/public/xml", nil, &output)
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodGet, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+				})
+				t.Run("With header", func(t *testing.T) {
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodGet, "/public/xml", nil, &output, OptionHeader("X-Test-Header", "TestValue"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodGet, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, "TestValue", output.Header.Get("X-Test-Header"))
+				})
+				t.Run("With raw query", func(t *testing.T) {
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodGet, "/public/xml?param1=value1", nil, &output)
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodGet, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, "value1", output.Query.Get("param1"))
+				})
+				t.Run("With query", func(t *testing.T) {
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodGet, "/public/xml", nil, &output, OptionQuery("param1", "value1"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodGet, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, "value1", output.Query.Get("param1"))
+				})
+				t.Run("With raw query and option query", func(t *testing.T) {
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodGet, "/public/xml?param1=value1", nil, &output, OptionQuery("param2", "value2"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodGet, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, "value1", output.Query.Get("param1"))
+					require.Equal(t, "value2", output.Query.Get("param2"))
+				})
+				t.Run("Post implied XML", func(t *testing.T) {
+					input := "test"
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output)
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `"test"`, string(output.Body))
+				})
+				t.Run("Post raw XML", func(t *testing.T) {
+					input := RawBytes(`{"key1":"value1"}`)
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output)
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `{"key1":"value1"}`, string(output.Body))
+				})
+				t.Run("Post raw XML pointer", func(t *testing.T) {
+					input := RawBytes(`{"key1":"value1"}`)
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", &input, &output)
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `{"key1":"value1"}`, string(output.Body))
+				})
+				t.Run("Post actual XML", func(t *testing.T) {
+					input := map[string]string{"key1": "value1"}
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output)
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `{"key1":"value1"}`, string(output.Body))
+				})
+				t.Run("Post bad XML", func(t *testing.T) {
+					input := map[string]any{"key1": func() {}}
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output)
+					require.ErrorIs(t, err, ErrClient)
+					require.ErrorIs(t, err, ErrClientInvalidInput)
+				})
+				t.Run("Post basic form data", func(t *testing.T) {
+					input := "key1=value1"
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output, OptionHeader("Content-Type", "application/x-www-form-urlencoded"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `key1=value1`, string(output.Body))
+				})
+				t.Run("Post multipart form data", func(t *testing.T) {
+					input := "key1=value1"
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output, OptionHeader("Content-Type", "multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `key1=value1`, string(output.Body))
+				})
+				t.Run("Post plain text", func(t *testing.T) {
+					input := "key1=value1"
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output, OptionHeader("Content-Type", "text/plain"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `key1=value1`, string(output.Body))
+				})
+				t.Run("Post any text", func(t *testing.T) {
+					input := "key1=value1"
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output, OptionHeader("Content-Type", "text/whatever-who-cares"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `key1=value1`, string(output.Body))
+				})
+				t.Run("Post any text as bytes", func(t *testing.T) {
+					input := []byte("key1=value1")
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output, OptionHeader("Content-Type", "text/whatever-who-cares"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `key1=value1`, string(output.Body))
+				})
+				t.Run("Post bad content type but simple input", func(t *testing.T) {
+					input := []byte("key1=value1")
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output, OptionHeader("Content-Type", "custom/whatever-who-cares"))
+					require.NoError(t, err)
+					require.Equal(t, "/public/xml", output.Path)
+					require.Equal(t, http.MethodPost, output.Method)
+					require.Equal(t, http.StatusOK, output.Code)
+					require.Equal(t, `key1=value1`, string(output.Body))
+				})
+				t.Run("Post bad content type but difficult input", func(t *testing.T) {
+					input := map[string]any{
+						"key1": "value1",
+					}
+					var output TestXMLStruct
+					err := client.Do(ctx, http.MethodPost, "/public/xml", input, &output, OptionHeader("Content-Type", "custom/whatever-who-cares"))
+					require.ErrorIs(t, err, ErrClient)
+					require.ErrorIs(t, err, ErrClientInvalidInput)
+				})
+
+				t.Run("Post with structured input", func(t *testing.T) {
+					t.Run("Do", func(t *testing.T) {
+						input := struct {
+							XMLName xml.Name `xml:"root"`
+							Key1    string   `xml:"key1"`
+							Key2    int      `xml:"key2"`
+						}{
+							Key1: "value1",
+							Key2: 1234,
+						}
+						var output RawBytes
+						err := client.Do(ctx, http.MethodPost, "/public/post", input, &output)
+						require.NoError(t, err)
+						require.Equal(t, `OK`, string(output))
+					})
+					t.Run("DoFull", func(t *testing.T) {
+						t.Run("Direct", func(t *testing.T) {
+							input := struct {
+								_       string   `api:"httppath:/public/post"`
+								_       string   `api:"httpmethod:POST"`
+								_       string   `api:"header:Content-Type:application/xml"`
+								XMLName xml.Name `xml:"root"`
+								Key1    string   `xml:"key1"`
+								Key2    int      `xml:"key2"`
+							}{
+								Key1: "value1",
+								Key2: 1234,
+							}
+							var output RawBytes
+							err := client.DoFull(ctx, input, &output)
+							require.NoError(t, err)
+							require.Equal(t, `OK`, string(output))
+						})
+						t.Run("Indirect", func(t *testing.T) {
+							type BodyPayload struct {
+								XMLName xml.Name `xml:"root"`
+								Key1    string   `xml:"key1"`
+								Key2    int      `xml:"key2"`
+							}
+							input := struct {
+								_    string      `api:"httppath:/public/post"`
+								_    string      `api:"httpmethod:POST"`
+								_    string      `api:"header:Content-Type:application/xml"`
 								Body BodyPayload `api:"body"`
 							}{
 								Body: BodyPayload{
@@ -728,7 +1141,7 @@ func TestClient(t *testing.T) {
 				OptionHeader("header-1", "value-5"),
 			)
 
-			var output TestStruct
+			var output TestJSONStruct
 			err := newClient.Do(ctx, http.MethodGet, "/public/json", nil, &output)
 			require.NoError(t, err)
 
@@ -748,7 +1161,7 @@ func TestClient(t *testing.T) {
 				OptionHeader("header-1", "value-5"),
 			)
 
-			var output TestStruct
+			var output TestJSONStruct
 			err := newClient.Do(ctx, http.MethodGet, "/public/json", nil, &output, OptionHeader("header-2", "value-6"))
 			require.NoError(t, err)
 
