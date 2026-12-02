@@ -164,6 +164,8 @@ func ParseRequestInput(input any) (RequestInput, error) {
 				}
 			case "body":
 				bodyInterface = fieldValue.Interface()
+			default:
+				return requestInput, fmt.Errorf("unsupported api tag: %s", apiTagName)
 			}
 		} else {
 			for _, tagName := range supportedBodyTags {
@@ -205,6 +207,8 @@ func ParseRequestInput(input any) (RequestInput, error) {
 					return requestInput, fmt.Errorf("failed to apply header tag: %w", err)
 				}
 			}
+
+			// TODO: Consider failing if there are NO known tags on a struct field.
 		}
 	}
 

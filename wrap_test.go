@@ -142,6 +142,13 @@ func TestParseRequestInput(t *testing.T) {
 			Headers:     http.Header{},
 		}, requestInput)
 	})
+	t.Run("Unsupported tag", func(t *testing.T) {
+		input := struct {
+			_ string `api:"bogus"`
+		}{}
+		_, err := ParseRequestInput(input)
+		require.Error(t, err)
+	})
 	t.Run("Method", func(t *testing.T) {
 		t.Run("Fixed", func(t *testing.T) {
 			input := struct {
