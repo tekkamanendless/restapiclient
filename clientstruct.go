@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"log/slog"
@@ -213,14 +214,19 @@ func (c *clientStruct) Do(ctx context.Context, method string, path string, input
 						}
 						outputValue = outputValue.Elem()
 
-						contentType := response.Header.Get("Content-Type")
-						switch true {
-						case strings.HasPrefix(contentType, "application/json"):
+						contentType := getCanonicalContentType(response.Header.Get("Content-Type"))
+						switch contentType {
+						case "application/json":
 							err = json.Unmarshal(contents, output)
 							if err != nil {
 								return fmt.Errorf("%w: could not deserialize JSON: %w", ErrClientInvalidOutput, err)
 							}
-						case strings.HasPrefix(contentType, "text/"):
+						case "application/xml":
+							err = xml.Unmarshal(contents, output)
+							if err != nil {
+								return fmt.Errorf("%w: could not deserialize XML: %w", ErrClientInvalidOutput, err)
+							}
+						case "text/plain":
 							if outputValue.Kind() == reflect.String {
 								outputValue.SetString(string(contents))
 							} else if outputValue.Type().String() == "[]uint8" {
