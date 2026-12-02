@@ -632,6 +632,36 @@ func TestParseRequestInput(t *testing.T) {
 			})
 		})
 	})
+	t.Run("Body prefix", func(t *testing.T) {
+		t.Run("Fixed", func(t *testing.T) {
+			input := struct {
+				_ string `api:"bodyprefix:XXX"`
+			}{}
+			requestInput, err := ParseRequestInput(input)
+			require.NoError(t, err)
+			require.Equal(t, RequestInput{
+				Method:      http.MethodGet,
+				Body:        []byte("XXX"),
+				QueryParams: url.Values{},
+				Headers:     http.Header{},
+			}, requestInput)
+		})
+		t.Run("Simple", func(t *testing.T) {
+			input := struct {
+				BodyPrefix string `api:"bodyprefix"`
+			}{
+				BodyPrefix: "XXX",
+			}
+			requestInput, err := ParseRequestInput(input)
+			require.NoError(t, err)
+			require.Equal(t, RequestInput{
+				Method:      http.MethodGet,
+				Body:        []byte("XXX"),
+				QueryParams: url.Values{},
+				Headers:     http.Header{},
+			}, requestInput)
+		})
+	})
 	t.Run("Body", func(t *testing.T) {
 		t.Run("Raw", func(t *testing.T) {
 			t.Run("String", func(t *testing.T) {
@@ -809,6 +839,27 @@ func TestParseRequestInput(t *testing.T) {
 				require.Equal(t, RequestInput{
 					Method:      http.MethodPost,
 					Body:        []byte(`<root><first_name>John</first_name><last_name>Doe</last_name></root>`),
+					QueryParams: url.Values{},
+					Headers: http.Header{
+						"Content-Type": {"application/xml"},
+					},
+				}, requestInput)
+			})
+			t.Run("Struct with prefix", func(t *testing.T) {
+				input := struct {
+					_         string   `api:"bodyprefix:<?xml?>"`
+					XMLName   xml.Name `xml:"root"`
+					FirstName string   `xml:"first_name"`
+					LastName  string   `xml:"last_name"`
+				}{
+					FirstName: "John",
+					LastName:  "Doe",
+				}
+				requestInput, err := ParseRequestInput(input)
+				require.NoError(t, err)
+				require.Equal(t, RequestInput{
+					Method:      http.MethodPost,
+					Body:        []byte(`<?xml?><root><first_name>John</first_name><last_name>Doe</last_name></root>`),
 					QueryParams: url.Values{},
 					Headers: http.Header{
 						"Content-Type": {"application/xml"},
