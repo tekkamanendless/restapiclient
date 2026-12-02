@@ -52,6 +52,9 @@ type RequestInput struct {
 //     However, if "comma" is set, then the values will be joined with a comma and only a single query parameter will be sent.
 //   - `api:"body"` The body to use for the request.
 //     This will be encoded according to the Content-Type header of the request.
+//   - `api:"bodyprefix[:<prefix>]"` The prefix to use for the body.
+//     This will be prepended to the body of the request.
+//     This is useful for XML encoding to add the XML header.
 //
 // You do not have to specify the body directly via `api:"body"`; however, if you do, then it provides you with full control over how
 // the body is encoded.
@@ -78,6 +81,7 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	}
 
 	tagFieldsMap := map[string][]reflect.StructField{}
+	var bodyPrefix []byte
 	var bodyInterface any
 
 	pathParamsMap := map[string]string{}
@@ -147,6 +151,16 @@ func ParseRequestInput(input any) (RequestInput, error) {
 				err = header.ApplyTag(tag, fieldValue, &requestInput.Headers)
 				if err != nil {
 					return requestInput, fmt.Errorf("failed to apply query tag: %w", err)
+				}
+			case "bodyprefix":
+				if apiTagValue != "" {
+					bodyPrefix = []byte(apiTagValue)
+				} else {
+					stringValue, err := reflecthelper.ReflectValueToString(fieldValue)
+					if err != nil {
+						return requestInput, fmt.Errorf("failed to convert value to string: %w", err)
+					}
+					bodyPrefix = []byte(stringValue)
 				}
 			case "body":
 				bodyInterface = fieldValue.Interface()
@@ -285,6 +299,11 @@ func ParseRequestInput(input any) (RequestInput, error) {
 	}
 	for name, value := range pathParamsMap {
 		requestInput.Path = strings.ReplaceAll(requestInput.Path, "{"+name+"}", url.PathEscape(value))
+	}
+
+	// If we were given a body prefix, then prepend it to the body.
+	if len(bodyPrefix) > 0 {
+		requestInput.Body = append(bodyPrefix, requestInput.Body...)
 	}
 
 	return requestInput, nil
