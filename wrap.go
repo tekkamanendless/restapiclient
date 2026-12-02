@@ -207,6 +207,8 @@ func ParseRequestInput(input any) (RequestInput, error) {
 					return requestInput, fmt.Errorf("failed to apply header tag: %w", err)
 				}
 			}
+
+			// TODO: Consider failing if there are NO known tags on a struct field.
 		}
 	}
 
