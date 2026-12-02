@@ -57,7 +57,7 @@ type RequestInput struct {
 // the body is encoded.
 //
 // If you do not specify the body directly via `api:"body"`, then the following rules will be applied.
-// If the input struct has any "form" or "json" tagged fields, then those fields will be used to build the body of the request using the
+// If the input struct has any "form", "json", or "xml" tagged fields, then those fields will be used to build the body of the request using the
 // appropriate content type.  Only those tagged fields will be included; other fields will be ignored.
 func ParseRequestInput(input any) (RequestInput, error) {
 	requestInput := RequestInput{
