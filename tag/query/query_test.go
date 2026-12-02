@@ -38,6 +38,14 @@ func (s SpecialArray) EncodeValues(key string, v *url.Values) error {
 	return nil
 }
 
+type FailEncoder string
+
+var _ QueryEncoder = (FailEncoder)("")
+
+func (f FailEncoder) EncodeValues(key string, v *url.Values) error {
+	return fmt.Errorf("error encoding values")
+}
+
 func TestParseTag(t *testing.T) {
 	rows := []struct {
 		description string
@@ -107,6 +115,11 @@ func TestParseTag(t *testing.T) {
 			input:       "variable1:value1,extra1",
 			success:     false,
 		},
+		{
+			description: "Tag with name and value and empty extra",
+			input:       "variable1:value1,,",
+			success:     false,
+		},
 	}
 	for rowIndex, row := range rows {
 		t.Run(fmt.Sprintf("%d/%s", rowIndex, row.description), func(t *testing.T) {
@@ -142,6 +155,16 @@ func TestApplyTag(t *testing.T) {
 			success: true,
 		},
 		{
+			description: "Fixed value with omitempty",
+			input: Tag{
+				Name:      "variable1",
+				Value:     new(""),
+				OmitEmpty: true,
+			},
+			output:  url.Values{},
+			success: true,
+		},
+		{
 			description: "String value",
 			input: Tag{
 				Name: "variable1",
@@ -150,6 +173,16 @@ func TestApplyTag(t *testing.T) {
 			output: url.Values{
 				"variable1": {"value1"},
 			},
+			success: true,
+		},
+		{
+			description: "Omit empty value",
+			input: Tag{
+				Name:      "variable1",
+				OmitEmpty: true,
+			},
+			value:   reflect.ValueOf(""),
+			output:  url.Values{},
 			success: true,
 		},
 		{
@@ -268,6 +301,14 @@ func TestApplyTag(t *testing.T) {
 				Name: "variable1",
 			},
 			value:   reflect.ValueOf([]any{"value1", SpecialArray{"value1", "value2"}}),
+			success: false,
+		},
+		{
+			description: "Fail encoder value",
+			input: Tag{
+				Name: "variable1",
+			},
+			value:   reflect.ValueOf(FailEncoder("value1")),
 			success: false,
 		},
 	}
